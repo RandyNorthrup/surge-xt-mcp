@@ -148,6 +148,38 @@ async def test_disposable_synth(tmp_path: Path) -> None:
         assert (await invoke("list_parameters", search="cutoff"))["parameters"]
         assert (await invoke("surge_doctor"))["surge_found"]
         await checked("load_patch", name="Init Saw")
+        from pythonosc.udp_client import SimpleUDPClient
+
+        baseline = await checked(
+            "poll_osc_changes", prefix="/patch", watch_address="/patch", limit=512
+        )
+        # A second controller loads a different patch while no MCP query is in flight.
+        target = (await invoke("list_patches", search="Init Sine", source="factory"))["patches"][0][
+            "path"
+        ]
+        other = SimpleUDPClient(
+            env.get("SURGE_OSC_HOST", "127.0.0.1"), int(env["SURGE_OSC_SEND_PORT"])
+        )
+        try:
+            other.send_message("/patch/load", str(Path(target).with_suffix("")))
+            cursor = baseline["next_cursor"]
+            deadline = time.monotonic() + 5
+            while True:
+                remaining = deadline - time.monotonic()
+                assert remaining > 0, "Missing external patch change on OSC Out."
+                notice = await checked(
+                    "poll_osc_changes",
+                    cursor=cursor,
+                    prefix="/patch",
+                    watch_address="/patch",
+                    wait_seconds=remaining,
+                )
+                if any("Init Sine" in str(event["args"]) for event in notice["events"]):
+                    break
+                cursor = notice["next_cursor"]
+        finally:
+            other.close()
+        await checked("load_patch", name="Init Saw")
         home_patch = (await checked("surge_status"))["current_patch"]
         category = (await checked("next_patch", category=True))["current_patch"]
         assert Path(home_patch).parent != Path(category).parent
@@ -294,6 +326,11 @@ async def test_disposable_synth(tmp_path: Path) -> None:
             native = await checked("save_patch", name=relative, use_synth_user_folder=True)
             shared = Path(env["SURGE_USER_PATCH_DIR"]) / relative
             assert Path(native["path"]) == shared and shared.read_bytes()[:4] == b"CcnK"
+            assert (
+                await checked(
+                    "save_patch", name=relative, use_synth_user_folder=True, overwrite=True
+                )
+            )["via"] == "save_user"
             await checked("load_patch", path=relative, use_synth_user_folder=True)
             assert not (await invoke("save_patch", name=relative, use_synth_user_folder=True))["ok"]
         await checked("next_patch")
@@ -324,7 +361,8 @@ async def test_disposable_synth(tmp_path: Path) -> None:
             await checked("load_patch", name="Init Saw")
             root = Path(env["SURGE_USER_PATCH_DIR"])
             before = {f: f.stat().st_mtime_ns for f in root.rglob("*.fxp")}
-            assert (await checked("save_patch", overwrite=True))["delivery"] == "sent"
+            metadata_save = await checked("save_patch", overwrite=True)
+            assert metadata_save["verified"] and Path(metadata_save["path"]).is_file()
             deadline = time.monotonic() + 15
             while True:
                 changed = [f for f in root.rglob("*.fxp") if f.stat().st_mtime_ns != before.get(f)]

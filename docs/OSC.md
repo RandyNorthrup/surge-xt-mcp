@@ -62,3 +62,7 @@ The legacy text protocol can report normalized floats, discrete values and FX by
 The coverage target is the installed synth's OSC interface. Editor operations such as drawing arbitrary MSEG points have no documented remote address. [Upstream OSC specification](https://github.com/surge-synthesizer/surge/blob/release_xt_1.3.4/resources/surge-shared/oscspecification.html)
 
 Raw extended addresses such as `/param/b/highpass/deform+` work with `get_parameter`, `set_parameter`, `capture_parameters` and `apply_recipe`. The server queries the base parameter to verify the option value.
+
+Timed auditions also allocate distinct note IDs. Retriggering a pitch while its previous release tail is sounding therefore addresses the new attack separately. Reloading the currently selected file uses an identical temporary copy and two observed path changes to distinguish a completed reload from a stale path reply.
+
+Use `poll_osc_changes` to observe unsolicited OSC Out messages from the configured synth. Pass the returned cursor to resume, optionally filtered by address prefix. The listener retains 512 events, reports evictions, and distinguishes expired cursors. Parameter metadata and bulk dump packets stay with the query. Set `watch_address` to an exact base parameter, tuning, wavetable ID or `/patch` to read back changes even when the synth omits a broadcast. Establish a baseline before editing. Events identify their source as `push` or `readback`.

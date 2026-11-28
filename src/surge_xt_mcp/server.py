@@ -10,6 +10,8 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
+import shutil
 import tempfile
 import threading
 import time
@@ -166,6 +168,20 @@ def surge_status() -> dict[str, object]:
         "render": render.render_status(),
         "transport": _config.transport,
     }
+
+
+@tool
+def poll_osc_changes(
+    cursor: str = "",
+    prefix: str = "",
+    limit: int = 50,
+    wait_seconds: float = 0.0,
+    watch_address: str = "",
+) -> dict[str, object]:
+    """Read observed changes or errors, optionally sampling one exact address on quiet hosts.
+    Set watch_address before editing to establish a baseline. Resume with next_cursor and the same
+    prefix. source is push or readback. missed counts events evicted before your cursor."""
+    return client().changes(cursor, prefix, limit, wait_seconds, _cancelled.get(), watch_address)
 
 
 @tool
@@ -326,6 +342,42 @@ def _write_patch(target: Path, native_user: bool) -> bool:
     return False
 
 
+def _save_by_metadata(overwrite: bool) -> dict[str, object]:
+    root = patches.user_patches_dir()
+    if root is None:
+        raise ValueError("Configure a shared user patch library or supply an explicit name.")
+    root.mkdir(parents=True, exist_ok=True)
+    # Stage outside the scanned library. Some DAW hosts defer the unnamed save callback.
+    with tempfile.TemporaryDirectory(prefix="surge-metadata-", dir=root.parent) as folder:
+        snapshot = Path(folder) / "capture.fxp"
+        if not _write_patch(snapshot, False):
+            raise ValueError("Could not capture current patch metadata. Check surge_status.")
+        target, native_name_safe = patches.metadata_destination(snapshot)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        before = patches.saved_file_state(target)
+        if overwrite and native_name_safe:
+            client().send("/patch/save")
+            deadline = time.monotonic() + min(_config.patch_timeout, _VERIFY_DEADLINE_S)
+            while time.monotonic() < deadline:
+                after = patches.saved_file_state(target)
+                if after is not None and after != before:
+                    return _saved(target, "metadata")
+                time.sleep(0.05)
+        patches.publish_patch(snapshot, target, overwrite)
+        return _saved(target, "metadata snapshot")
+
+
+def _saved(target: Path, via: str) -> dict[str, object]:
+    return {
+        "ok": True,
+        "saved": True,
+        "verified": True,
+        "name": target.stem,
+        "path": str(target),
+        "via": via,
+    }
+
+
 @tool
 @edit
 def save_patch(
@@ -334,63 +386,45 @@ def save_patch(
     overwrite: bool = False,
     use_synth_user_folder: bool = False,
 ) -> dict[str, object]:
-    """Save a named FXP. Native user-folder mode uses a shared library. Omitting the name with
-    overwrite=True asks Surge to save under the patch's own metadata and category."""
-    if name is None:
-        if not user or not overwrite:
-            return {
-                "ok": False,
-                "saved": False,
-                "error": "Provide a name or set overwrite=True to use the patch metadata.",
-            }
-        synth = client()
-        reply = synth.ping()
-        if not reply.first_string() and reply.error_text != LEGACY_PATCH_ERROR:
-            return {"ok": False, "saved": False, "error": _osc_error_hint()}
-        synth.send("/patch/save")
-        return {
-            "ok": True,
-            "delivery": "sent",
-            "saved": None,
-            "verified": False,
-            "tip": "Surge chooses the file from its patch metadata. Check the user library.",
-        }
+    """Save and verify an FXP. Omit the name for the synth's metadata-derived name/category.
+    Protected creations use a shared path. Native user overwrites use save_user."""
     try:
+        if name is None:
+            if not user:
+                raise ValueError("Provide a name when saving outside the user patch library.")
+            return _save_by_metadata(overwrite)
         if use_synth_user_folder and (not user or Path(name).anchor):
             raise ValueError("Use a relative name with user=True for the synth user library.")
         target = patches.patch_path(name, user)
-        if target.exists() and not overwrite:
-            raise ValueError("Patch already exists. Choose another name or set overwrite=True.")
         if not target.parent.is_dir():
             if not user:
                 raise ValueError("Choose an existing output directory.")
             target.parent.mkdir(parents=True, exist_ok=True)
-        if use_synth_user_folder:
-            # An incorrect shared-root mapping must never overwrite a patch in another directory.
-            with tempfile.TemporaryDirectory(prefix=".surge-save-", dir=target.parent) as folder:
-                staged = Path(folder) / target.name
-                saved = _write_patch(staged, True)
-                if saved:
-                    patches.publish_patch(staged, target, overwrite)
-        else:
-            saved = _write_patch(target, False)
+        reservation = None
+        if not overwrite:
+            try:
+                with target.open("xb") as empty:
+                    reservation = os.fstat(empty.fileno())
+            except FileExistsError:
+                raise ValueError(
+                    "Patch already exists. Choose another name or set overwrite=True."
+                ) from None
+        # Native save_user allows overwrites unconditionally. Use the reserved absolute name
+        # for an exclusive creation so a mismatched user root cannot overwrite another patch.
+        native = use_synth_user_folder and overwrite and not client().uses_legacy_protocol()
+        try:
+            if _write_patch(target, native):
+                return _saved(target, "save_user" if native else "save")
+        finally:
+            if reservation is not None and target.exists():
+                state = target.stat()
+                if state.st_size == 0 and os.path.samestat(reservation, state):
+                    target.unlink()
+        raise ValueError(
+            f"No fresh FXP at {target}. Check OSC, the shared directory and SURGE_PATCH_TIMEOUT."
+        )
     except (ValueError, OSError) as exc:
         return {"ok": False, "saved": False, "verified": False, "error": str(exc)}
-    if saved:
-        return {
-            "ok": True,
-            "saved": True,
-            "verified": True,
-            "name": target.stem,
-            "path": str(target),
-        }
-    return {
-        "ok": False,
-        "saved": False,
-        "verified": False,
-        "path": str(target),
-        "error": "No fresh FXP appeared. Check OSC, the shared directory and SURGE_PATCH_TIMEOUT.",
-    }
 
 
 def _change_patch(
@@ -409,6 +443,28 @@ def _change_patch(
     try:
         with _playback_lock:
             _voices.release_owned(synth.send, list(_voices.held.values()))
+        if expected is not None and expected.is_file():
+            before = synth.ping().first_string()
+            if before and Path(before) in (expected, expected.with_suffix("")):
+                # A stale /q/patch reply for the same path cannot prove a reload. Force two
+                # observable path transitions using identical patch bytes and the original basename.
+                folder = None if _config.osc_host in ("localhost", "127.0.0.1") else expected.parent
+                with tempfile.TemporaryDirectory(prefix="surge-reload-", dir=folder) as work:
+                    alternate = Path(work) / expected.name
+                    shutil.copyfile(expected, alternate)
+                    synth.send("/patch/load", str(alternate.with_suffix("")))
+                    first = _patch_readback(alternate)
+                    if not first["ok"]:
+                        synth.send(command, *args)
+                        return {
+                            "ok": False,
+                            "loaded": False,
+                            "verified": False,
+                            "error": "Reload unconfirmed. Check surge_status.",
+                        }
+                    revision, _ = synth.patch_notification()
+                    synth.send(command, *args)
+                    return _patch_readback(expected, revision=revision)
         revision, _ = synth.patch_notification()
         synth.send(command, *args)
         return _patch_readback(expected, previous, category=category, revision=revision)
@@ -1043,7 +1099,19 @@ _PER_SCENE_SOURCES = (
 
 
 def _mod_addresses(source: str, target: str, scene: str, osc: int, index: int) -> tuple[str, str]:
-    source = source.strip().lower()
+    segments = source.strip().lower().removeprefix("/mod/").split("/")
+    if segments[0] == "mute":
+        segments = segments[1:]
+    if segments and segments[0] in ("a", "b"):
+        scene = segments.pop(0)
+    if len(segments) == 2 and segments[1].isascii() and segments[1].isdecimal():
+        embedded = int(segments.pop())
+        if index and index != embedded:
+            raise ValueError(
+                "The source path and index argument specify different modulation indices."
+            )
+        index = embedded
+    source = "/".join(segments)
     if source not in MOD_SOURCES:
         raise ValueError(f"Unknown modulation source. Choose from {', '.join(MOD_SOURCES)}.")
     address = catalog.resolve_address(target, scene=scene, osc=osc)
@@ -1485,9 +1553,7 @@ def _audition(
                     if stopped.is_set():
                         break
                     for pitch in group:
-                        held.append(
-                            _voices.start(synth.send, address, pitch, velocity, implicit=True)
-                        )
+                        held.append(_voices.start(synth.send, address, pitch, velocity))
                 stopped.wait(seconds)
             finally:
                 with _playback_lock:
@@ -1750,9 +1816,11 @@ def play_melody(
 @tool
 def play_frequency(hz: float, seconds: float = 1.0, velocity: int = 90) -> dict[str, object]:
     """Audition Hz between MIDI notes. Use set_standard_tuning for absolute concert pitch."""
-    if not 8.176 <= hz <= 12543.854:
-        return {"ok": False, "error": "Use a frequency from 8.176 to 12543.854 Hz."}
-    return {**_audition([[hz]], velocity, seconds, "/fnote"), "hz": hz}
+    try:
+        address, pitch = performance.pitch_spec(None, hz)
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
+    return {**_audition([[pitch]], velocity, seconds, address), "hz": hz}
 
 
 @tool

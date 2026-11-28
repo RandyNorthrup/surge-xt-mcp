@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import secrets
 import struct
 import threading
 import time
@@ -24,8 +25,8 @@ EXPRESSION_RANGES = {
     "timbre": (0.0, 1.0),
     "pressure": (0.0, 1.0),
 }
-MIN_HZ = 8.176
-MAX_HZ = 12543.854
+MIN_HZ = 8.17579891564371  # Tunings::MIDI_0_FREQ
+MAX_HZ = struct.unpack("f", struct.pack("f", 12543.854))[0]  # MAX_MIDI_FREQ on the wire
 MAX_SCORE_NOTES = 16384
 MAX_SCORE_EVENTS = 131072
 MAX_SCORE_SECONDS = 1800
@@ -53,7 +54,11 @@ def pitch_spec(note: str | int | None, frequency_hz: float | None) -> tuple[str,
     if (note is None) == (frequency_hz is None):
         raise ValueError("Supply exactly one of note or frequency_hz.")
     if frequency_hz is not None:
-        if not MIN_HZ <= frequency_hz <= MAX_HZ:
+        try:
+            wire_hz = struct.unpack("f", struct.pack("f", frequency_hz))[0]
+        except OverflowError:
+            wire_hz = math.inf
+        if not MIN_HZ <= wire_hz <= MAX_HZ:
             raise ValueError(f"Use a frequency from {MIN_HZ} to {MAX_HZ} Hz.")
         return "/fnote", frequency_hz
     return "/mnote", float(note_name_to_midi(str(note)))
@@ -64,7 +69,6 @@ class Voice:
     id: int
     address: str
     pitch: float
-    explicit: bool
 
 
 class Voices:
@@ -72,7 +76,9 @@ class Voices:
 
     def __init__(self) -> None:
         self.held: dict[int, Voice] = {}
-        self._next_id = _FIRST_AUTO_ID
+        self._next_id = _FIRST_AUTO_ID + _ID_STEP * secrets.randbelow(
+            (_END_AUTO_ID - _FIRST_AUTO_ID) // _ID_STEP
+        )
 
     def start(
         self,
@@ -81,8 +87,6 @@ class Voices:
         pitch: float,
         velocity: int,
         note_id: int | None = None,
-        *,
-        implicit: bool = False,
     ) -> Voice:
         if not 1 <= velocity <= 127:
             raise ValueError("Use a note-on velocity from 1 to 127.")
@@ -94,23 +98,15 @@ class Voices:
                 )
         if len(self.held) >= MAX_HELD:
             raise ValueError(f"Release a voice before starting more than {MAX_HELD} held notes.")
-        default_id = int(pitch)
-        if implicit and address == "/fnote":
-            # Match both JUCE float32 decoding and the synth's float multiplication.
-            wire_pitch = struct.unpack("f", struct.pack("f", pitch))[0]
-            default_id = int(struct.unpack("f", struct.pack("f", wire_pitch * 10000))[0])
-        explicit = not implicit or default_id in self.held
+        # A released voice may still sound during its envelope tail. Reusing the key or
+        # frequency as its host ID would also target the next attack at that pitch.
         if note_id is None:
-            if explicit:
-                while self._next_id in self.held:
-                    self._advance()
-                note_id = self._next_id
+            while self._next_id in self.held:
                 self._advance()
-            else:
-                note_id = default_id
-        voice = Voice(note_id, address, pitch, explicit)
-        args = (float(note_id),) if explicit else ()
-        send(address, pitch, float(velocity), *args)
+            note_id = self._next_id
+            self._advance()
+        voice = Voice(note_id, address, pitch)
+        send(address, pitch, float(velocity), float(note_id))
         self.held[note_id] = voice
         return voice
 
@@ -123,8 +119,7 @@ class Voices:
         if not 0 <= velocity <= 127:
             raise ValueError("Use a release velocity from 0 to 127.")
         if self.held.get(voice.id) is voice:
-            args = (float(voice.id),) if voice.explicit else ()
-            send(voice.address + "/rel", voice.pitch, float(velocity), *args)
+            send(voice.address + "/rel", voice.pitch, float(velocity), float(voice.id))
             del self.held[voice.id]
 
     def release_owned(self, send: Callable[..., None], voices: list[Voice]) -> None:
@@ -212,7 +207,9 @@ def compile_score(notes: list[dict[str, object]], bpm: float) -> list[ScoreEvent
     if not math.isfinite(bpm) or bpm <= 0:
         raise ValueError("Tempo must be a finite positive BPM.")
     if not 1 <= len(notes) <= MAX_SCORE_NOTES:
-        raise ValueError(f"Supply 1Ã¢â‚¬â€œ{MAX_SCORE_NOTES} score notes.")
+        raise ValueError(
+            f"Supply 1ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œ{MAX_SCORE_NOTES} score notes."
+        )
     beat = 60 / bpm
     events: list[ScoreEvent] = []
     for index, item in enumerate(notes):

@@ -71,3 +71,5 @@ The original beta targeted the 1.3 series. The 1.3.0 dispatcher rejects current-
 ## Instrument functionality
 
 Cover every command family in the documented Surge XT 1.3.4 OSC interface. Include independently held MIDI/frequency voices, all five note expressions, timed polyphonic performance, category navigation, deformation, individual modulation routes, and tuning search-folder selection/reset. Verify operations from live replies when available and describe send-only operations explicitly.
+
+Clients can follow synth changes with independent bounded cursors, including exact-address readback on hosts that omit broadcasts. Long scores support background execution, progress and independent cancellation.

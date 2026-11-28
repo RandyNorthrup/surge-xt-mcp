@@ -10,6 +10,8 @@ import re
 import socket
 import threading
 import time
+import uuid
+from collections import OrderedDict, deque
 from dataclasses import dataclass, field
 
 from pythonosc.dispatcher import Dispatcher
@@ -97,6 +99,7 @@ class QueryResult:
         return next((arg for arg in self.values() if isinstance(arg, str) and arg), None)
 
 
+_EVENT_HISTORY = 512
 _BULK_LIMIT = 8192
 _RECEIVE_BUFFER_BYTES = 4 * 1024 * 1024
 _QUIET_SECONDS = 0.075
@@ -127,6 +130,10 @@ class SurgeOscClient:
         self._condition = threading.Condition()
         self._query_lock = threading.Lock()
         self._active: QueryResult | None = None
+        self._stream_id = uuid.uuid4().hex
+        self._sequence = 0
+        self._observed: OrderedDict[str, tuple[object, ...]] = OrderedDict()
+        self._events: deque[tuple[int, OscReply, str]] = deque(maxlen=_EVENT_HISTORY)
         self._last_reply = 0.0
         self._patch_revision = 0
         self._last_patch: str | None = None
@@ -175,6 +182,12 @@ class SurgeOscClient:
                 self._condition.notify_all()
             active = self._active
             if active is None or not _matches(active.address, address):
+                if address in ("/patch", "/patch/load", "/error") or address.startswith(
+                    ("/param/", "/mod/", "/wavetable/", "/tuning/")
+                ):
+                    self._sequence += 1
+                    self._events.append((self._sequence, OscReply(address, args), "push"))
+                    self._condition.notify_all()
                 return
             if active.address == "/patch":
                 if address == "/error" and args == (LEGACY_PATCH_ERROR,):
@@ -193,7 +206,139 @@ class SurgeOscClient:
             elif len(active.replies) < _BULK_LIMIT:
                 active.replies.append(OscReply(address, args))
             self._last_reply = time.monotonic()
-            self._condition.notify()
+            self._condition.notify_all()
+
+    def changes(
+        self,
+        cursor: str,
+        prefix: str,
+        limit: int,
+        wait: float,
+        cancelled: threading.Event | None = None,
+        watch_address: str = "",
+    ) -> dict[str, object]:
+        """Optionally sample one exact control on hosts which suppress unsolicited OSC Out."""
+        if not watch_address:
+            return self._event_page(cursor, prefix, limit, wait, cancelled)
+        valid_address = (
+            watch_address in ("/patch", "/tuning/scl", "/tuning/kbm")
+            or re.fullmatch(r"/param/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+", watch_address)
+            or re.fullmatch(r"/wavetable/[ab]/osc/[1-3]/id", watch_address)
+        )
+        if not valid_address or not watch_address.startswith(prefix) or not 0 <= wait <= 30:
+            return {
+                "ok": False,
+                "error": (
+                    "Choose a patch, base parameter, tuning or wavetable ID matching the prefix. "
+                    "Use wait_seconds 0-30."
+                ),
+            }
+        deadline = time.monotonic() + wait
+        page = self._event_page(cursor, prefix, limit, 0, cancelled)
+        if not page["ok"] or page["count"]:
+            return page
+        while True:
+            # A zero wait requests one snapshot; positive waits share one deadline.
+            budget = min(self._config.osc_timeout, 0.5)
+            if wait:
+                budget = min(budget, deadline - time.monotonic())
+                if budget <= 0:
+                    return page
+            sample = self.query(watch_address, timeout=budget)
+            if not sample.values():
+                return {
+                    "ok": False,
+                    "error": sample.error_text
+                    or f"No readback at {watch_address}. Check surge_status.",
+                }
+            remaining = max(0.0, deadline - time.monotonic())
+            page = self._event_page(cursor, prefix, limit, min(remaining, 0.25), cancelled)
+            if not page["ok"] or page["count"] or time.monotonic() >= deadline:
+                return page
+
+    def _record_snapshot(self, result: QueryResult) -> None:
+        if not (
+            result.address == "/patch"
+            or result.address.startswith(("/param/", "/wavetable/", "/tuning/"))
+        ):
+            return
+        values = result.values()
+        if not values:
+            return
+        previous = self._observed.pop(result.address, None)
+        self._observed[result.address] = values
+        if len(self._observed) > _EVENT_HISTORY:
+            self._observed.popitem(last=False)
+        if previous is not None and previous != values:
+            self._sequence += 1
+            self._events.append((self._sequence, OscReply(result.address, values), "readback"))
+            self._condition.notify_all()
+
+    def _event_page(
+        self,
+        cursor: str,
+        prefix: str,
+        limit: int,
+        wait: float,
+        cancelled: threading.Event | None = None,
+    ) -> dict[str, object]:
+        """Read bounded unsolicited messages using a cursor specific to this listener instance."""
+        if (
+            not 1 <= limit <= _EVENT_HISTORY
+            or not 0 <= wait <= 30
+            or (prefix and not prefix.startswith("/"))
+        ):
+            return {"ok": False, "error": "Use an OSC prefix, limit 1-512, and wait_seconds 0-30."}
+        deadline = time.monotonic() + wait
+        with self._condition:
+            after = 0
+            if cursor:
+                stream, _, raw_position = cursor.partition(":")
+                if (
+                    stream != self._stream_id
+                    or not raw_position.isascii()
+                    or not raw_position.isdigit()
+                    or len(raw_position) > 20
+                ):
+                    return {
+                        "ok": False,
+                        "error": "Invalid or expired cursor. Start with an empty cursor.",
+                    }
+                after = int(raw_position)
+                if after > self._sequence:
+                    return {
+                        "ok": False,
+                        "error": "Cursor is ahead of this listener. Start with an empty cursor.",
+                    }
+            while True:
+                if self.listen_error:
+                    return {"ok": False, "error": self.listen_error}
+                if cancelled is not None and cancelled.is_set():
+                    return {"ok": False, "error": "Event wait cancelled."}
+                rows = [
+                    (n, r, source)
+                    for n, r, source in self._events
+                    if n > after and r.address.startswith(prefix)
+                ]
+                remaining = deadline - time.monotonic()
+                if rows or remaining <= 0:
+                    break
+                self._condition.wait(min(remaining, 0.25) if cancelled is not None else remaining)
+            page = rows[:limit]
+            more = len(rows) > limit
+            position = page[-1][0] if more else self._sequence
+            oldest = self._events[0][0] if self._events else self._sequence + 1
+            return {
+                "ok": True,
+                "events": [
+                    {"sequence": n, "address": r.address, "args": r.args, "source": source}
+                    for n, r, source in page
+                ],
+                "next_cursor": f"{self._stream_id}:{position}",
+                "more": more,
+                "missed": max(0, oldest - 1 - after),
+                "count": len(page),
+            }
 
     def uses_legacy_protocol(self) -> bool:
         """Probe briefly before version-specific sends when the peer protocol is unknown."""
@@ -220,7 +365,9 @@ class SurgeOscClient:
                 self._server.server_close()
                 self._server = None
             self._sender.close()
-            self._listen_error = "OSC client closed."
+            with self._condition:
+                self._listen_error = "OSC client closed."
+                self._condition.notify_all()
 
     def send(self, address: str, *args: float | str | int) -> None:
         """Send one OSC datagram. A successful send does not acknowledge delivery."""
@@ -261,6 +408,7 @@ class SurgeOscClient:
                         if remaining <= 0 or len(result.replies) > _BULK_LIMIT:
                             break
                         self._condition.wait(remaining)
+                    self._record_snapshot(result)
                 finally:
                     self._active = None
         finally:

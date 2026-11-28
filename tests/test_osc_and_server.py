@@ -311,19 +311,26 @@ def test_performance_packets_and_interrupt(peer: FakeSurge) -> None:
     assert server.send_aftertouch(11)["ok"]
     assert server.play_frequency(440, 0.05)["ok"]
     server.client().ping()
+    midi_id = next(
+        args[2] for addr, args in peer.received if addr == "/mnote" and args[:2] == (60.0, 90.0)
+    )
+    freq_id = next(
+        args[2] for addr, args in peer.received if addr == "/fnote" and args[:2] == (440.0, 90.0)
+    )
+    assert midi_id != freq_id
     for packet in [
-        ("/mnote", (60.0, 90.0)),
-        ("/mnote/rel", (60.0, 0.0)),
+        ("/mnote", (60.0, 90.0, midi_id)),
+        ("/mnote/rel", (60.0, 0.0, midi_id)),
         ("/allsoundoff", ()),
         ("/cc", (15.0, 64.0, 127.0)),
         ("/pbend", (0.0, -1.0)),
         ("/poly_at", (1.0, 60.0, 45.0)),
         ("/chan_at", (0.0, 11.0)),
-        ("/fnote", (440.0, 90.0)),
-        ("/fnote/rel", (440.0, 0.0)),
+        ("/fnote", (440.0, 90.0, freq_id)),
+        ("/fnote/rel", (440.0, 0.0, freq_id)),
     ]:
         assert packet in peer.received
-    assert ("/mnote", (62.0, 90.0)) not in peer.received
+    assert not any(a == "/mnote" and args[0] == 62.0 for a, args in peer.received)
 
 
 def test_partial_recipe_send_failure(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -349,8 +356,9 @@ async def test_cancelled_mcp_audition_releases_held_notes(peer: FakeSurge) -> No
     with pytest.raises(asyncio.CancelledError):
         await request
     assert await asyncio.to_thread(peer.note_off.wait, 1.0)
-    assert ("/mnote/rel", (60.0, 0.0)) in peer.received
-    assert ("/mnote", (62.0, 95.0)) not in peer.received
+    started = next(args for a, args in peer.received if a == "/mnote")
+    assert ("/mnote/rel", (60.0, 0.0, started[2])) in peer.received
+    assert not any(a == "/mnote" and args[0] == 62.0 for a, args in peer.received)
 
 
 def test_tuning_retries_only_readback(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -465,3 +473,58 @@ def test_legacy_notifications_and_typed_tool_results(
     finally:
         osc.close()
         fake.stop()
+
+
+def test_unsolicited_changes_cursor_filter_and_wait(peer: FakeSurge) -> None:
+    osc = server.client()
+    cursor = server.poll_osc_changes()["next_cursor"]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+        watched = pool.submit(server.poll_osc_changes, cursor, "/param/", 1, 1.5)
+        peer.reply.send_message("/param/external", [0.5, "50 %"])
+        event = watched.result(timeout=2)
+    assert event["events"] == [
+        {"sequence": 1, "address": "/param/external", "args": (0.5, "50 %"), "source": "push"}
+    ]
+    assert osc.ping().ok
+    assert server.poll_osc_changes(event["next_cursor"])["events"] == []
+    assert not server.poll_osc_changes("another-process:4")["ok"]
+    assert not server.poll_osc_changes(limit=0)["ok"]
+    cancelled = threading.Event()
+    cancelled.set()
+    assert osc.changes("", "/unused", 1, 30, cancelled)["error"] == "Event wait cancelled."
+
+
+def test_unsolicited_ring_reports_eviction_and_paginates(peer: FakeSurge) -> None:
+    from surge_xt_mcp.osc_client import _EVENT_HISTORY
+
+    osc = server.client()
+    cursor = server.poll_osc_changes()["next_cursor"]
+    for i in range(_EVENT_HISTORY + 3):
+        osc._on_message(("127.0.0.1", 1234), "/param/macro/1", i)
+    first = server.poll_osc_changes(cursor, limit=2)
+    assert first["missed"] == 3 and first["more"]
+    assert [e["args"][0] for e in first["events"]] == [3, 4]
+    rest = server.poll_osc_changes(first["next_cursor"], limit=_EVENT_HISTORY)
+    assert not rest["more"] and rest["count"] == _EVENT_HISTORY - 2
+    assert rest["events"][-1]["args"] == (_EVENT_HISTORY + 2,)
+
+
+def test_explicit_watch_reads_and_only_emits_changes(
+    peer: FakeSurge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    osc = server.client()
+    baseline = server.poll_osc_changes(prefix="/patch", watch_address="/patch")
+    assert baseline["ok"] and not baseline["events"]
+    send = peer.reply.send_message
+
+    def updated(addr: str, value: object) -> None:
+        send(addr, "Factory/Updated" if addr == "/patch" else value)
+
+    monkeypatch.setattr(peer.reply, "send_message", updated)
+    changed = server.poll_osc_changes(
+        baseline["next_cursor"], prefix="/patch", watch_address="/patch"
+    )
+    assert changed["events"] == [
+        {"sequence": 1, "address": "/patch", "args": ("Factory/Updated",), "source": "readback"}
+    ]
+    assert osc.changes(changed["next_cursor"], "/patch", 1, 0, watch_address="/patch")["count"] == 0

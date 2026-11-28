@@ -443,3 +443,109 @@ def test_panic_orders_release_before_hard_cut_even_without_reply(
     monkeypatch.setattr(synth, "query", query)
     assert server.stop_notes(immediate=True)["delivery"] == "sent"
     assert trace == ["/allnotesoff", "read /param/macro/1", "/allsoundoff"]
+
+
+def test_frequency_domain_matches_surge_wire_limits(synth: Synth) -> None:
+    assert server.play_frequency(440 * 2 ** (-69 / 12), seconds=0.05)["ok"]
+    assert server.start_note(frequency_hz=performance.MAX_HZ)["ok"]
+    assert not server.start_note(frequency_hz=1e300)["ok"]
+    assert not server.play_frequency(8.17)["ok"]
+    assert not server.play_frequency(12544.0)["ok"]
+    server.stop_notes()
+
+
+def test_modulation_listing_source_roundtrips(synth: Synth) -> None:
+    assert server.get_modulation("b/vlfo_2/1", "osc_pitch", osc=3) == server.get_modulation(
+        "vlfo_2", "osc_pitch", scene="b", index=1, osc=3
+    )
+    assert not server.get_modulation("b/vlfo_2/1", "osc_pitch", index=2)["ok"]
+
+
+def test_same_path_reload_requires_two_observed_transitions(
+    tmp_path: Path, synth: Synth, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "Bass.v2.fxp"
+    target.write_bytes(b"test patch bytes")
+    synth.patch = str(target.with_suffix(""))
+    loads = []
+
+    def load(addr: str, path: str) -> None:
+        assert addr == "/patch/load"
+        assert Path(path + ".fxp").read_bytes() == target.read_bytes()
+        loads.append(path)
+        synth.patch = path
+
+    monkeypatch.setattr(synth, "send", load)
+    assert server.load_patch(path=str(target))["verified"]
+    assert len(loads) == 2 and loads[0] != loads[1] and loads[1] == str(target.with_suffix(""))
+    assert not Path(loads[0] + ".fxp").exists()
+
+
+def test_same_path_stale_response_never_confirms_reload(
+    tmp_path: Path, synth: Synth, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "Pad.fxp"
+    target.touch()
+    synth.patch = str(target.with_suffix(""))
+    monkeypatch.setattr(server, "_config", replace(server._config, patch_timeout=0.02))
+    r = server.load_patch(path=str(target))
+    assert not r["ok"] and not r["verified"]
+
+
+def test_retriggered_audition_uses_distinct_ids_during_release_tails(synth: Synth) -> None:
+    assert server.play_melody(["C4", "C4"], note_seconds=0.05)["ok"]
+    first, off, second, off_again = [args for _, args in synth.packets]
+    assert first[:2] == second[:2] == (60.0, 95.0)
+    assert first[2] != second[2] and first[2] == off[2] and second[2] == off_again[2]
+
+
+def test_metadata_named_save_uses_complete_snapshot_when_host_omits_file(
+    tmp_path: Path, synth: Synth, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from surge_xt_mcp import patches
+
+    root = tmp_path / "Patches"
+    monkeypatch.setattr(patches, "user_patches_dir", lambda: root)
+    monkeypatch.setattr(server, "_VERIFY_DEADLINE_S", 0.05)
+    payload = b'<patch><meta name="Glass &amp; Air" category="Pads/Soft"/></patch>'
+    chunk = b"sub3" + len(payload).to_bytes(4, "little") + bytes(24) + payload
+    header = bytearray(60)
+    header[:4], header[8:12], header[16:20], header[56:60] = (
+        b"CcnK",
+        b"FPCh",
+        b"cjs3",
+        len(chunk).to_bytes(4, "big"),
+    )
+
+    def save(address: str, *args: str) -> None:
+        if args:
+            Path(args[0] + ".fxp").write_bytes(header + chunk)
+
+    monkeypatch.setattr(synth, "send", save)
+    out = server.save_patch(overwrite=True)
+    target = root / "Pads/Soft/Glass & Air.fxp"
+    assert (
+        out["verified"]
+        and out["via"] == "metadata snapshot"
+        and target.read_bytes() == header + chunk
+    )
+    assert not server.save_patch()["ok"]
+    unsafe = tmp_path / "invalid.fxp"
+    unsafe.write_bytes((header + chunk).replace(b"Pads/Soft", b"../escape"))
+    with pytest.raises(ValueError):
+        patches.metadata_destination(unsafe)
+
+
+@pytest.mark.parametrize("imported", ["/factory/Keys/Glass.fxp", "C:/Studio/Keys/Glass.fxp"])
+def test_daw_absolute_patch_name_is_confined_to_user_library(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, imported: str
+) -> None:
+    from surge_xt_mcp import patches
+
+    monkeypatch.setattr(patches, "user_patches_dir", lambda: tmp_path)
+    xml = f'<patch><meta name="{imported}" category="Drag &amp; Drop"/></patch>'.encode()
+    snapshot = tmp_path / "snapshot.fxp"
+    snapshot.write_bytes(bytes(60) + b"sub3" + len(xml).to_bytes(4, "little") + bytes(24) + xml)
+    target, native_safe = patches.metadata_destination(snapshot)
+    assert target == tmp_path / "Drag & Drop" / "Glass.fxp"
+    assert not native_safe

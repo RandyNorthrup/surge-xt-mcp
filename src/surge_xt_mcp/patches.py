@@ -10,13 +10,15 @@ the ``SURGE_PATCH_DIRS`` environment variable (OS path-list separator).
 
 from __future__ import annotations
 
+import io
 import os
 import re
 import shutil
 import sys
+import xml.etree.ElementTree as ET
 from collections.abc import Iterator
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 
 @dataclass(frozen=True)
@@ -229,6 +231,45 @@ def user_patch_argument(target: Path) -> str:
         raise ValueError("Configure the shared Surge XT user patch directory.")
     relative = target.resolve().relative_to(root.resolve())
     return "/" + relative.with_suffix("").as_posix()
+
+
+def metadata_destination(snapshot: Path) -> tuple[Path, bool]:
+    """Read the patch name and category from a complete synth-produced FXP without loading audio."""
+    with snapshot.open("rb") as stream:
+        stream.seek(60)  # VST FXP chunk header
+        header = stream.read(32)  # Surge patch_header (tag, XML length, six wavetable sizes)
+        if header[:4] != b"sub3" or len(header) != 32:
+            raise ValueError("Unrecognized patch metadata. Supply an explicit save name.")
+        xml_prefix = stream.read(min(int.from_bytes(header[4:8], "little"), 65536))
+    try:
+        for _, entry in ET.iterparse(io.BytesIO(xml_prefix), events=("start",)):
+            if entry.tag == "meta":
+                name = entry.get("name", "").strip()
+                # Some VST3 hosts store the absolute imported FXP path as its display name.
+                # Never pass path-like metadata to the native unnamed overwrite operation.
+                leaf = PureWindowsPath(name)
+                category = PureWindowsPath(entry.get("category") or "Default")
+                if (
+                    not name
+                    or name in (".", "..")
+                    or category.anchor
+                    or ".." in category.parts
+                    or ".." in leaf.parts
+                ):
+                    raise ValueError("Patch metadata needs a safe, explicit save name.")
+                native_name_safe = leaf.name == name and not name.lower().endswith(".fxp")
+                if not native_name_safe:
+                    if leaf.suffix.lower() != ".fxp" or (
+                        leaf.name != name
+                        and not (leaf.is_absolute() or PurePosixPath(name).is_absolute())
+                    ):
+                        raise ValueError("Patch metadata needs a safe, explicit save name.")
+                    name = leaf.stem
+                relative = Path(*category.parts) / (name + ".fxp")
+                return patch_path(str(relative), True), native_name_safe
+    except ET.ParseError as exc:
+        raise ValueError("Invalid patch metadata. Supply an explicit save name.") from exc
+    raise ValueError("No readable patch metadata. Supply an explicit save name.")
 
 
 def publish_patch(staged: Path, target: Path, overwrite: bool) -> None:

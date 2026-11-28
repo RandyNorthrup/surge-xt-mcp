@@ -15,7 +15,7 @@
 
 Surge XT MCP is a professional [Model Context Protocol](https://modelcontextprotocol.io/) server that gives AI assistants (Claude, Cursor, and any MCP client) deep, live control of [Surge XT](https://surge-synthesizer.github.io/), the free open-source hybrid synthesizer. It speaks Surge XT's native Open Sound Control (OSC) protocol, so every move happens in your running synth — in the standalone app or inside your DAW — with float precision, full parameter readback in real units (Hz, seconds, percent), patch browsing across the installed factory and third-party libraries, and an inspectable sound-design recipe engine.
 
-> This checkout has 48 tools. Live control uses Surge XT's OSC interface. WAV rendering uses the optional `surgepy` bindings and NumPy. [Instrument controls and test evidence](docs/verification/instrument-controls.md)
+> This checkout has 49 tools. Live control uses Surge XT's OSC interface. WAV rendering uses the optional `surgepy` bindings and NumPy. [Instrument controls and test evidence](docs/verification/instrument-controls.md)
 
 ## Highlights
 
@@ -71,6 +71,7 @@ uv run surge-xt-mcp --doctor --osc-send-port 48000 --osc-recv-port 48001
 | Workflow | Tools |
 | --- | --- |
 | Diagnose OSC and installed libraries | `surge_status`, `surge_doctor` |
+| Follow external edits and synth errors | `poll_osc_changes` |
 | Browse offline and load, step, randomize or save | `list_patch_categories`, `list_patches`, `load_patch`, `next_patch`, `random_patch`, `save_patch` |
 | Find controls and inspect their values | `list_parameters` (curated, offline), `discover_parameters` (live, searchable, paginated), `get_parameter` |
 | Edit controls and capture values for A/B comparison | `set_parameter`, `set_parameter_option`, `capture_parameters`, `set_filter`, `set_envelope`, `set_macro` |
@@ -107,9 +108,11 @@ Pass these arguments to `play_performance` to hear two overlapping voices. Times
 }
 ```
 
+To follow a patch loaded from another controller, start `poll_osc_changes` with `watch_address="/patch"` and `prefix="/patch"`. Pass its cursor on the next call. The feed labels push notifications and readback changes.
+
 For a longer score, use `background=true`. The tool returns a performance ID immediately. `performance_status` reports progress and the final outcome. `stop_performance` releases only the voices from that score, so individually held notes can continue.
 
-Use `next_patch(category=true)` to move between categories. Set `use_synth_user_folder=true` to load or save relative to a shared user patch library. A named save verifies a complete FXP. With the name omitted, `save_patch(overwrite=true)` uses the synth's own naming and reports dispatch.
+Use `next_patch(category=true)` to move between categories. Set `use_synth_user_folder=true` to load or save relative to a shared user patch library. A named save verifies a complete FXP. Omitting the name derives the destination from a synth-produced FXP snapshot and verifies the saved file. Existing patches still require `overwrite=true`.
 
 When a parameter supports deform, `get_parameter` returns mode numbers and labels for its active algorithm. Apply one with `set_parameter_option(option="deform")`. JSON object keys are strings. Pass the selected mode as an integer.
 
