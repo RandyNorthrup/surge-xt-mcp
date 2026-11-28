@@ -8,19 +8,19 @@
   <img src="https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white" alt="Python 3.11+">
   <img src="https://img.shields.io/badge/MCP-stdio%20%2B%20HTTP-6E56CF" alt="MCP transports">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License"></a>
-  <img src="https://img.shields.io/badge/checkout-v0.2.0rc1-orange" alt="Checkout version 0.2.0rc1">
+  <img src="https://img.shields.io/badge/checkout-v0.2.0rc2-orange" alt="Checkout version 0.2.0rc2">
 </p>
 
 <p align="center"><strong>Describe a sound in plain English. Hear it in Surge XT seconds later.</strong></p>
 
 Surge XT MCP is a professional [Model Context Protocol](https://modelcontextprotocol.io/) server that gives AI assistants (Claude, Cursor, and any MCP client) deep, live control of [Surge XT](https://surge-synthesizer.github.io/), the free open-source hybrid synthesizer. It speaks Surge XT's native Open Sound Control (OSC) protocol, so every move happens in your running synth — in the standalone app or inside your DAW — with float precision, full parameter readback in real units (Hz, seconds, percent), patch browsing across the installed factory and third-party libraries, and an inspectable sound-design recipe engine.
 
-> **Current checkout** includes 38 tools. Live control works with the standard Surge XT installer. WAV rendering requires compatible `surgepy` bindings and NumPy. The published beta has a smaller tool set. [Verification results](docs/verification/results.md)
+> **Current checkout** includes 38 tools. Live control was verified against the standard Surge XT 1.3.4 installer. WAV rendering requires compatible `surgepy` bindings and NumPy. The published beta has a smaller tool set. [Release review](docs/verification/ship-review.md)
 
 ## Highlights
 
 - **Sound design in words** — `design_sound` turns "dark punchy reese bass" or "wide evolving cinematic pad" into an inspectable recipe (address, value, reason for every move). Review it, tweak it, then `apply_recipe`.
-- **Total live control** — friendly controls (`set_filter`, `set_envelope`, macros, wavetable cycling, modulation routing) plus a raw `/param/...` escape hatch for Surge XT's full parameter set.
+- **Live sound shaping** — friendly controls (`set_filter`, `set_envelope`, macros, wavetable cycling, modulation routing) plus a raw `/param/...` escape hatch for Surge XT's full parameter set.
 - **Hear every decision** — `play_note`, `play_chord`, and `play_melody` audition over OSC; `get_parameter` reads back Surge XT's own display strings.
 - **Whole library at your fingertips** — browse, search, load, step, randomize, and save patches across factory, third-party, and user libraries. Search results have stable ordering and pagination. Works offline for browsing.
 - **Honest offline rendering** — `render_preview` renders WAV headlessly when `surgepy` is installed and explains exactly how to enable it when it is not. It never fakes audio.
@@ -30,10 +30,12 @@ Surge XT MCP is a professional [Model Context Protocol](https://modelcontextprot
 
 ### 1. Install Surge XT and enable OSC
 
-Install [Surge XT 1.3+](https://surge-synthesizer.github.io/), open it (standalone or as a plugin), then go to **Menu → OSC Settings** and enable:
+Install [Surge XT 1.3.4](https://surge-synthesizer.github.io/), open it (standalone or as a plugin), then go to **Menu → OSC Settings** and enable:
 
 - **OSC In** on port `53280`
 - **OSC Out** to `127.0.0.1` on port `53281`
+
+Surge XT 1.3.0 uses an earlier OSC protocol. It lacks current-patch queries and typed parameter replies. Use 1.3.4 for live control.
 
 Keep Surge XT open while using live tools. Full diagnosis is built in: ask your assistant to run `surge_doctor`.
 
@@ -112,7 +114,7 @@ MCP client (Claude / Cursor)
 surge-xt-mcp (Python, FastMCP)
    |-- patch library scan (.fxp on disk, offline)
    |-- recipe engine (English -> /param moves)
-   |-- OSC client --UDP 53280--> Surge XT 1.3+ (standalone or DAW)
+   |-- OSC client --UDP 53280--> Surge XT 1.3.4 (standalone or DAW)
    |<-- replies / display values --UDP 53281--|
    `-- optional surgepy engine -> WAV renders
 ```

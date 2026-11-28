@@ -6,6 +6,8 @@ All notable changes to this project are documented here. Format follows
 
 ## [Unreleased]
 
+- The second 0.2.0 release candidate reports the 1.3.0 legacy-protocol response with upgrade guidance, includes queue time in OSC query deadlines and corrects the package summary. The verified live target is Surge XT 1.3.4.
+
 - Added live parameter discovery, restorable parameter captures, extended switches, effect selection by name/ID and bypass, modulation inspection and verified routing, wavetable selection, Scala library browsing and tuning loads with bounded readback retries.
 - Added pitch bend, MIDI CC, aftertouch and frequency audition. Cancelling an audition releases held notes. Clients can interrupt a melody and cut sounding tails while other tools run.
 - Patch searches support pagination and portable library roots. Loading verifies the reported patch path. Saving checks a fresh complete FXP and requires explicit overwrite for an existing file.

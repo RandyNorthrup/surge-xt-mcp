@@ -374,3 +374,42 @@ def test_tuning_retries_only_readback(tmp_path: Path, monkeypatch: pytest.Monkey
     monkeypatch.setattr(server, "_client", synth)
     assert server.load_tuning(str(path))["verified"]
     assert synth.calls == 3 and synth.sent == [("/tuning/kbm", str(path.with_suffix("")))]
+
+
+def test_query_deadline_includes_wait_for_other_request(peer: FakeSurge) -> None:
+    osc = server.client()
+    first_sent = threading.Event()
+    original = osc.send
+
+    def mark_first(address: str, *args: float | str | int) -> None:
+        original(address, *args)
+        if address == "/q/slow":
+            first_sent.set()
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(osc, "send", mark_first)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+            first = pool.submit(osc.query, "/slow", 0.6)
+            assert first_sent.wait(2)
+            try:
+                queued = osc.query("/patch", timeout=0.04)
+                assert not queued.ok
+                assert "waiting" in (queued.error_text or "")
+                assert all(address != "/q/patch" for address, _ in peer.received)
+            finally:
+                peer.reply.send_message("/slow", 1.0)
+                first.result(timeout=2)
+    assert osc.ping().ok
+
+
+def test_legacy_patch_query_error_reports_upgrade(monkeypatch: pytest.MonkeyPatch) -> None:
+    class OlderSurge:
+        listen_error = None
+
+        def ping(self) -> QueryResult:
+            return QueryResult("/patch", [OscReply("/error", ("No query available for 'patch'",))])
+
+    monkeypatch.setattr(server, "_client", OlderSurge())
+    status = server.surge_status()
+    assert status["ok"] is False and status["connected"] is False
+    assert "1.3.4" in str(status["hint"]) and "replied" in str(status["hint"])

@@ -149,6 +149,8 @@ async def test_disposable_synth(tmp_path: Path) -> None:
         await checked("set_modulation", **routes, depth=0.0, mute=True)
         await checked("set_parameter", parameter="osc_type", value=2)
         wt = await checked("get_wavetable")
+        if wt["id"] < 0:
+            wt = await checked("cycle_wavetable")
         await checked("cycle_wavetable")
         await checked("set_wavetable", wavetable_id=int(wt["id"]))
         for name, args in [

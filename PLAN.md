@@ -41,6 +41,10 @@ Product contract: [`PROJECT_BRIEF.md`](PROJECT_BRIEF.md). This file records arch
 
 Tests + gates green in this session, docs match behavior, CHANGELOG updated, no placeholder production code, deferred gates named with owner and reason.
 
+## Release review after M2
+
+The M2 ledger below records the first release candidate at commit `59afcac`; its input hashes describe that historical checkout. RC2 corrects legacy-protocol diagnostics and OSC query deadlines. Its release review compares the published package, the local wheel, and the upstream OSC surface. Hosted CI builds the source distribution and tests its installed wheel on each configured platform. [Release review](docs/verification/ship-review.md)
+
 ## M2 acceptance and verification
 
 This checkout targets 0.2.0rc1. The installed Windows library contains 637 factory patches and 2,371 third-party patches. Verification covers standalone discovery, a disposable official CLI synth, native audio and both MCP transports. See [readiness](docs/verification/readiness.md) and [verification results](docs/verification/results.md).

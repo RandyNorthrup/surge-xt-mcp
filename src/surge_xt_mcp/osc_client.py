@@ -160,24 +160,38 @@ class SurgeOscClient:
         target = address.removeprefix("/q") if address.startswith("/q/") else address
         result = QueryResult(target)
         quiet = _BULK_QUIET_SECONDS if target in ("/all_params", "/all_mods") else _QUIET_SECONDS
-        with self._query_lock, self._condition:
-            if self.listen_error:
-                result.replies.append(OscReply("/error", (self.listen_error,)))
-                return result
-            self._active = result
-            try:
-                self.send(f"/q{target}", *args)
-                deadline = time.monotonic() + (
-                    self._config.osc_timeout if timeout is None else timeout
-                )
-                while True:
-                    end = min(deadline, self._last_reply + quiet) if result.replies else deadline
-                    remaining = end - time.monotonic()
-                    if remaining <= 0 or len(result.replies) > _BULK_LIMIT:
-                        break
-                    self._condition.wait(remaining)
-            finally:
-                self._active = None
+        budget = self._config.osc_timeout if timeout is None else timeout
+        deadline = time.monotonic() + budget
+        if budget <= 0 or not self._query_lock.acquire(timeout=budget):
+            result.replies.append(
+                OscReply("/error", ("Timed out waiting for the OSC reply port.",))
+            )
+            return result
+        try:
+            with self._condition:
+                if time.monotonic() >= deadline:
+                    result.replies.append(
+                        OscReply("/error", ("OSC query deadline expired before send.",))
+                    )
+                    return result
+                if self.listen_error:
+                    result.replies.append(OscReply("/error", (self.listen_error,)))
+                    return result
+                self._active = result
+                try:
+                    self.send(f"/q{target}", *args)
+                    while True:
+                        end = (
+                            min(deadline, self._last_reply + quiet) if result.replies else deadline
+                        )
+                        remaining = end - time.monotonic()
+                        if remaining <= 0 or len(result.replies) > _BULK_LIMIT:
+                            break
+                        self._condition.wait(remaining)
+                finally:
+                    self._active = None
+        finally:
+            self._query_lock.release()
         return result
 
     def ping(self) -> QueryResult:

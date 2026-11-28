@@ -1,6 +1,6 @@
 # Project Brief — Surge XT MCP
 
-Status: **0.2.0 release candidate in local verification.** The original beta decisions are recorded below. Update this file whenever the product contract changes; `PLAN.md` tracks delivery.
+Status: **0.2.0 release candidate in platform verification.** The original beta decisions are recorded below. Update this file whenever the product contract changes; `PLAN.md` tracks delivery.
 
 ## Problem and users
 
@@ -63,3 +63,7 @@ Status: **0.2.0 release candidate in local verification.** The original beta dec
 ## Production workflow expansion
 
 Support searchable live parameter and FX discovery, modulation inspection, performance controls, tuning, and verified patch workflows on the standard Surge XT installer. Keep the curated offline catalog and existing tool names. Expose UDP confirmation limits in tool results. Test the packaged MCP entry point and live workflows.
+
+## Synth compatibility finding
+
+The original beta targeted the 1.3 series. The 1.3.0 dispatcher rejects current-patch queries and returns parameter values as strings. The current server requires typed replies and current-patch readback for its live workflows. The tested live target is 1.3.4. Full compatibility with the original 1.3.0 target remains open. Offline library and recipe tools run independently.

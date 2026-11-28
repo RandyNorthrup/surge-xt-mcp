@@ -2,7 +2,7 @@
 
 Run over stdio (default, for Claude Desktop, Cursor, and Claude Code) or
 Streamable HTTP (``MCP_TRANSPORT=http``). Live tools talk OSC to a running
-Surge XT 1.3+ instance; patch-library and recipe tools also work offline.
+Surge XT instance with the 1.3.4 OSC protocol; patch-library and recipe tools also work offline.
 """
 
 from __future__ import annotations
@@ -118,7 +118,7 @@ def client() -> SurgeOscClient:
 
 def _osc_error_hint() -> str:
     return (
-        "No reply from Surge XT. Open Surge XT 1.3+, enable OSC In and OSC Out "
+        "No reply from Surge XT. Open Surge XT 1.3.4, enable OSC In and OSC Out "
         "(Menu -> OSC Settings), and confirm Surge XT OSC In matches "
         f"SURGE_OSC_SEND_PORT ({_config.osc_send_port}) and OSC Out matches "
         f"SURGE_OSC_RECV_PORT ({_config.osc_recv_port})."
@@ -130,6 +130,12 @@ def surge_status() -> dict[str, object]:
     """Report server config, OSC reachability, current patch, and render availability."""
     result = client().ping()
     connected = result.ok and result.first_string() is not None
+    hint = None if connected else result.error_text or _osc_error_hint()
+    if result.error_text == "No query available for 'patch'":
+        hint = (
+            "The synth replied but lacks the required patch readback. "
+            "Use Surge XT 1.3.4 for the verified live workflow. Offline tools are available."
+        )
     return {
         "ok": connected,
         "connected": connected,
@@ -139,7 +145,7 @@ def surge_status() -> dict[str, object]:
         "osc_recv_port": _config.osc_recv_port,
         "listen_error": client().listen_error,
         "current_patch": result.first_string() if connected else None,
-        "hint": None if connected else result.error_text or _osc_error_hint(),
+        "hint": hint,
         "render": render.render_status(),
         "transport": _config.transport,
     }
@@ -161,7 +167,7 @@ def surge_doctor() -> dict[str, object]:
         "roots": roots,
         "osc": status,
         "setup_steps": [
-            "Install Surge XT 1.3+ from https://surge-synthesizer.github.io/",
+            "Install Surge XT 1.3.4 from https://surge-synthesizer.github.io/",
             "Open Surge XT standalone or as a plugin in your DAW.",
             f"Use OSC In {_config.osc_send_port} and OSC Out {_config.osc_recv_port}.",
             "Keep Surge XT open while using live tools; patch browsing works without it.",
@@ -953,7 +959,7 @@ def _wavetable_address(scene: str, osc: int) -> str | None:
 
 @tool
 def get_wavetable(scene: str = "a", osc: int = 1) -> dict[str, object]:
-    """Read the oscillator's current wavetable ID and name."""
+    """Read the current wavetable name and ID. A negative ID means no library ID is available."""
     address = _wavetable_address(scene, osc)
     if address is None:
         return {"ok": False, "error": "Select scene a/b and oscillator 1-3."}
@@ -1329,7 +1335,7 @@ def guide_resource() -> str:
     """Setup and sound-design guide for Surge XT over MCP."""
     return (
         "# Surge XT MCP guide\n\n"
-        "1. Install Surge XT 1.3+ and open it (standalone or DAW plugin).\n"
+        "1. Install Surge XT 1.3.4 and open it (standalone or DAW plugin).\n"
         "2. Menu -> OSC Settings: enable OSC In (53280) and OSC Out (127.0.0.1:53281).\n"
         "3. Call surge_status, then design_sound -> apply_recipe -> play_chord.\n"
         "4. Refine with set_filter / set_envelope / set_parameter, then save_patch.\n\n"

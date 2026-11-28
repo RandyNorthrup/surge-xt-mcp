@@ -2,6 +2,10 @@
 
 Verified against the Surge XT source (`src/surge-xt/osc/OpenSoundControl.cpp`, `src/common/globals.h`) in November 2026. Surge XT's own in-app spec (Menu → OSC Settings → Show OSC Specification) remains the authority.
 
+## Compatibility
+
+The live reference target is Surge XT 1.3.4. Version 1.3.0 rejects the current-patch probe and returns parameter text in a different format. Those differences affect connection diagnosis, parameter reads and verified writes. [Surge XT 1.3.0 dispatcher](https://github.com/surge-synthesizer/surge/blob/release_xt_1.3.0/src/surge-xt/osc/OpenSoundControl.cpp)
+
 ## Setup
 
 In Surge XT: **Menu → OSC Settings** — enable OSC In (default UDP **53280**) and OSC Out to `127.0.0.1` (default **53281**). The synth must stay open for live tools. Parameter changes from the GUI/DAW are echoed on OSC Out, and queries are answered there.
@@ -35,3 +39,7 @@ The listener accepts replies from the configured IPv4 synth host. It collects ma
 2. Start the server (`uv run surge-xt-mcp`) in the MCP Inspector: `npx @modelcontextprotocol/inspector uv run surge-xt-mcp`.
 3. Call `surge_status` (expect `connected: true` and the patch path), `play_chord` with `["C3","Eb3","G3"]` (expect sound), `set_parameter` `filter1_cutoff` to `0.2` (expect the sound to darken), then `get_parameter` (expect a display string such as a Hz value).
 4. Call `stop_notes`. If step 3 times out, run `surge_doctor` and check the two ports match Surge XT's OSC Settings window.
+
+## OSC functions outside the current MCP surface
+
+The 1.3.4 dispatcher also accepts per-note expression with note IDs, next/previous patch-category commands, default Scala and keyboard-mapping folder changes, and parameter-specific deform writes. The server can list patch categories, load individual tuning files and read advertised option states. Channel pitch bend and aftertouch are available. The current tool set has no dedicated calls for those additional operations. A negative wavetable ID can describe an initial or custom state with no library ID to restore.
