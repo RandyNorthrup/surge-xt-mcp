@@ -6,6 +6,27 @@ All notable changes to this project are documented here. Format follows
 
 ## [Unreleased]
 
+## [0.1.0b1] - 2026-11-28
+
+### Fixed
+
+- Parameter addresses corrected to Surge XT's real OSC scheme
+  (`/param/<scene>/<section>/...`, e.g. `/param/a/filter/1/cutoff`), verified
+  against a live `/q/all_params` dump (774 parameters). The b0 catalog used
+  invented addresses that Surge XT rejected.
+- Wire kinds are now honored: float params are normalized 0.0-1.0, int
+  params (oscillator type, play mode, octave, unison voices) take raw
+  values, and bools take 0/1. `set_parameter` rejects out-of-kind values
+  (e.g. 0.5 for oscillator type) before sending, and discovers kinds for
+  raw addresses from Surge XT's `/doc` replies.
+- Modulation source names corrected to Surge XT tags (`vlfo_1`, `aeg`,
+  `vel`, `mw`, ...) with per-scene prefixes only where Surge requires them.
+- Writes are verified: `set_parameter`, `apply_recipe`, `set_filter`, and
+  `set_envelope` poll Surge XT until it confirms each value and report
+  `verified`, the observed value, and Surge's display string. Unconfirmed
+  writes report `ok: false` with the last seen state instead of silent
+  success (Surge applies OSC sets asynchronously, so naive readbacks lag).
+
 ## [0.1.0b0] - 2026-11-28
 
 ### Added
@@ -24,5 +45,6 @@ All notable changes to this project are documented here. Format follows
 - Professional public-repo setup: README banner/badges, social preview
   artwork, client config examples, CI matrix, issue/PR templates.
 
-[Unreleased]: https://github.com/RandyNorthrup/surge-xt-mcp/compare/v0.1.0b0...HEAD
+[Unreleased]: https://github.com/RandyNorthrup/surge-xt-mcp/compare/v0.1.0b1...HEAD
+[0.1.0b1]: https://github.com/RandyNorthrup/surge-xt-mcp/releases/tag/v0.1.0b1
 [0.1.0b0]: https://github.com/RandyNorthrup/surge-xt-mcp/releases/tag/v0.1.0b0

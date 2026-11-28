@@ -39,6 +39,7 @@ class FakeSurge:
         elif address.startswith("/q/param/"):
             target = address[2:]
             reply.send_message(target, [0.42, "1.20 kHz"])
+            reply.send_message(f"/doc{target}", ["Cutoff", "float", "-60", "70"])
 
     def start(self) -> None:
         self._thread.start()
@@ -58,7 +59,7 @@ def test_osc_query_roundtrip() -> None:
         patch = osc.ping()
         assert patch.ok
         assert patch.first_string() == "Factory/Test Patch"
-        param = osc.query("/param/filter_1/cutoff")
+        param = osc.query("/param/a/filter/1/cutoff")
         assert param.ok
         assert param.first_float() == pytest.approx(0.42)
         osc.send("/mnote", float(60), float(100))
