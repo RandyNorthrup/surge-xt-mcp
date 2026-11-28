@@ -46,9 +46,9 @@ The listener accepts replies from the configured IPv4 synth host. It collects ma
 | --- | --- |
 | Explicit note IDs and release velocities on MIDI and frequency notes | `start_note` returns a voice ID. `release_note` targets it. `held_notes` lists locally owned voices. |
 | `/ne/pitch`, `volume`, `pan`, `timbre`, `pressure` | Use `set_note_expression` for individual changes or `play_performance` for timed, overlapping notes. Use `external=true` when targeting an ID from another controller. |
-| `/patch/incr_category`, `/patch/decr_category` | Use `next_patch(category=true)`; `previous=true` reverses direction. Readback checks the patch directory. |
-| `/patch/load_user`, `/patch/save_user` | Set `use_synth_user_folder=true` with a relative name and a shared user library. Native named saves stage a unique FXP and publish the verified file. Absolute paths remain the default. |
-| `/patch/save` without a name | `save_patch(overwrite=true)` sends the native command. Surge chooses its own file from patch metadata. Inspect the user library. |
+| `/patch/incr`, `/patch/decr`, `/patch/incr_category`, `/patch/decr_category` | `next_patch()` steps within the sounding patch's category. For a local installed library the server loads the adjacent file in natural filename order. With an unshared library it sends the native step command. `category=true` switches categories and `previous=true` reverses direction. |
+| `/patch/load_user`, `/patch/save_user` | Use `use_synth_user_folder=true` with a relative name and shared library. Protected creations reserve the destination and save to its absolute path. Explicit overwrites can use the native user-relative command. Both check for a fresh, complete FXP. |
+| `/patch/save` without a name | `save_patch()` derives a safe user-library destination from a synth-produced snapshot. Explicit overwrite may use the native unnamed command for safe metadata. A verified snapshot supplies the file when a host defers that command. |
 | `/tuning/path/scl`, `/tuning/path/kbm` | `set_tuning_folder` selects a directory or sends the native reset token. Verify its effect with a relative tuning load. The protocol has no folder query. |
 | Relative `/tuning/scl` and `/tuning/kbm` | `load_tuning(use_default_folder=true)` checks the returned label. `set_standard_tuning` loads both bundled concert-pitch reference files. |
 | Individual `/q/mod/...` and `/q/mod/mute/...` | `get_modulation` matches source, target and index for both depth and mute. Setting depth to zero clears a route. |

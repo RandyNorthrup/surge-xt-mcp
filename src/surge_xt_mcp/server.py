@@ -240,6 +240,9 @@ def _patch_readback(
 ) -> dict[str, object]:
     deadline = time.monotonic() + _config.patch_timeout
     synth = client()
+    local = _config.osc_host in ("localhost", "127.0.0.1")
+    prior = patches.reported_patch(previous, local=local) if previous else None
+    target = patches.reported_patch(str(expected), local=local) if expected is not None else None
     legacy = False
     observed = None
     error = None
@@ -260,12 +263,12 @@ def _patch_readback(
                 break
             revision, observed = sequence, path
         if observed and observed != "<unknown patch>":
-            current = Path(observed)
-            if expected is not None:
-                matched = current in (expected, expected.with_suffix(""))
+            if target is not None:
+                matched = patches.matches_reported_patch(observed, target, local=local)
             else:
-                matched = observed != previous and (
-                    not category or previous is None or current.parent != Path(previous).parent
+                current = patches.reported_patch(observed, local=local)
+                matched = prior is None or (
+                    current != prior and (not category or current.parent != prior.parent)
                 )
             if matched:
                 return {
@@ -445,10 +448,12 @@ def _change_patch(
             _voices.release_owned(synth.send, list(_voices.held.values()))
         if expected is not None and expected.is_file():
             before = synth.ping().first_string()
-            if before and Path(before) in (expected, expected.with_suffix("")):
+            local = _config.osc_host in ("localhost", "127.0.0.1")
+            target = patches.reported_patch(str(expected), local=local)
+            if before and patches.matches_reported_patch(before, target, local=local):
                 # A stale /q/patch reply for the same path cannot prove a reload. Force two
                 # observable path transitions using identical patch bytes and the original basename.
-                folder = None if _config.osc_host in ("localhost", "127.0.0.1") else expected.parent
+                folder = None if local else expected.parent
                 with tempfile.TemporaryDirectory(prefix="surge-reload-", dir=folder) as work:
                     alternate = Path(work) / expected.name
                     shutil.copyfile(expected, alternate)
@@ -481,6 +486,27 @@ def _browse_patch(address: str, *, category: bool = False) -> dict[str, object]:
         _, previous = synth.patch_notification()
     elif previous is None:
         return {"ok": False, "loaded": False, "error": _osc_error_hint()}
+    if (
+        previous
+        and address in ("/patch/incr", "/patch/decr")
+        and _config.osc_host in ("localhost", "127.0.0.1")
+    ):
+        current = patches.fxp_path(Path(previous))
+        neighbor = patches.category_step(current, previous=address == "/patch/decr")
+        if neighbor is not None:
+            if current.resolve() == neighbor:
+                return {
+                    "ok": False,
+                    "loaded": False,
+                    "verified": False,
+                    "current_patch": previous,
+                    "error": (
+                        "This category contains only one patch. Use next_patch(category=true)."
+                    ),
+                }
+            # File loads and native saves can leave Surge's browser index in another category.
+            # Select from the sounding patch's directory and verify the requested neighbor.
+            return _change_patch("/patch/load", str(neighbor.with_suffix("")), expected=neighbor)
     return _change_patch(address, previous=previous, category=category)
 
 
@@ -494,7 +520,7 @@ def random_patch() -> dict[str, object]:
 @tool
 @edit
 def next_patch(previous: bool = False, category: bool = False) -> dict[str, object]:
-    """Step one patch, or one category with category=True. Verify Surge's reported path."""
+    """Step within the current category, or switch categories with category=True."""
     step = "decr" if previous else "incr"
     return _browse_patch(f"/patch/{step}{'_category' if category else ''}", category=category)
 

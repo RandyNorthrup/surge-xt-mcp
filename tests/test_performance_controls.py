@@ -229,6 +229,64 @@ def test_phrase_stop_and_late_event(synth: Synth) -> None:
     assert server.held_notes()["voices"] == []
 
 
+def test_only_patch_in_category_preserves_notes(
+    tmp_path: Path, synth: Synth, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SURGE_USER_PATCH_DIR", str(tmp_path))
+    folder = tmp_path / "Solo"
+    folder.mkdir()
+    only = folder / "Solo.v2.fxp"
+    only.touch()
+    (folder / "notes.txt").touch()
+    synth.patch = str(only.with_suffix(""))
+    server.start_note(note="C4", note_id=1101)
+    for reverse in (False, True):
+        result = server.next_patch(previous=reverse)
+        assert not result["ok"] and "only one patch" in str(result["error"])
+    assert len(synth.packets) == 1 and server.held_notes()["voices"][0]["note_id"] == 1101
+    other = folder / "Other.fxp"
+    other.touch()
+    assert server.patches.category_step(Path(synth.patch), previous=False) == other
+    assert server.patches.category_step(folder / "Unknown", previous=False) is None
+    for name in ("Pad 02", "Pad 10", "pad 2", "PAD 1"):
+        (folder / (name + ".fxp")).touch()
+    members = [
+        other,
+        *(folder / (n + ".fxp") for n in ("Pad 02", "PAD 1", "pad 2", "Pad 10")),
+        only,
+    ]
+    for index, member in enumerate(members):
+        assert (
+            server.patches.category_step(member, previous=False)
+            == members[(index + 1) % len(members)]
+        )
+        assert server.patches.category_step(member, previous=True) == members[index - 1]
+
+
+def test_browse_rejects_extension_only_change(
+    synth: Synth, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(server, "_config", replace(server._config, patch_timeout=0.02))
+    monkeypatch.setattr(
+        synth, "send", lambda *args: setattr(synth, "patch", "Factory/Bass/Sub.fxp")
+    )
+    assert not server.next_patch()["ok"]
+
+
+def test_remote_patch_names_follow_synth_platform() -> None:
+    windows = server.patches.reported_patch(r"C:\Library\Pads\Halo", local=False)
+    assert windows == server.patches.reported_patch("c:/library/Pads/Halo.fxp", local=False)
+    assert (
+        windows.parent != server.patches.reported_patch(r"C:\Library\Keys\Halo", local=False).parent
+    )
+    assert server.patches.reported_patch(
+        "/presets/a", local=False
+    ) != server.patches.reported_patch("/presets/A", local=False)
+    double = server.patches.reported_patch("/presets/A.fxp.fxp", local=False)
+    assert server.patches.matches_reported_patch("/presets/A.fxp", double, local=False)
+    assert not server.patches.matches_reported_patch("/presets/A", double, local=False)
+
+
 def test_category_readback_requires_a_new_directory(
     synth: Synth, monkeypatch: pytest.MonkeyPatch
 ) -> None:

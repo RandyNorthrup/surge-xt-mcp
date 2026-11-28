@@ -18,7 +18,10 @@ import sys
 import xml.etree.ElementTree as ET
 from collections.abc import Iterator
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath, PureWindowsPath
+from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
+from typing import TypeVar
+
+_PathType = TypeVar("_PathType", bound=PurePath)
 
 
 @dataclass(frozen=True)
@@ -105,6 +108,71 @@ def user_patches_dir() -> Path | None:
         if root.source == "user":
             return root.path
     return None
+
+
+def fxp_path(path: _PathType) -> _PathType:
+    """Normalize the optional FXP extension without removing dots in a patch name."""
+    return path if path.suffix.lower() == ".fxp" else path.parent / (path.name + ".fxp")
+
+
+def reported_patch(value: str, *, local: bool) -> PurePath:
+    """Interpret OSC paths on the synth's platform, including local filesystem aliases."""
+    if local:
+        path = fxp_path(Path(value))
+        if path.is_absolute():
+            try:
+                return path.resolve()
+            except (OSError, RuntimeError):
+                pass
+        return path
+    windows = PureWindowsPath(value)
+    return fxp_path(windows if windows.drive or "\\" in value else PurePosixPath(value))
+
+
+def matches_reported_patch(value: str, target: PurePath, *, local: bool) -> bool:
+    """The synth can omit the final extension even when the filename ends in .fxp.fxp."""
+    return reported_patch(value, local=local) == target or (
+        target.stem.lower().endswith(".fxp")
+        and reported_patch(value + ".fxp", local=local) == target
+    )
+
+
+def _patch_order(path: Path) -> tuple[list[tuple[int, int, bytes]], bytes]:
+    """Surge's case-insensitive natural order, with a stable tie-break for equal names."""
+    name = path.stem.encode("utf8", errors="surrogatepass")
+    folded = re.sub(rb"\s(?=\s)", b"", name.lstrip().upper())
+    parts = []
+    for token in re.findall(rb"[0-9]+|.", folded, re.DOTALL):
+        if token.isdigit():
+            # Leading-zero runs sort lexically. Other digit runs sort by magnitude.
+            parts.append((ord("0"), 0 if token.startswith(b"0") else len(token), token))
+        else:
+            parts.append((token[0], 0, b""))
+    return parts, name
+
+
+def category_step(current: Path, *, previous: bool) -> Path | None:
+    """Find the adjacent installed patch in the sounding patch's directory."""
+    if not current.is_absolute():
+        return None
+    try:
+        current = fxp_path(current).resolve()
+        if not any(
+            current.is_relative_to(root.path)
+            for root in default_patch_roots()
+            if root.source != "extra"
+        ):
+            return None
+        if not current.is_file():
+            return None
+        members = sorted(
+            (p for p in current.parent.iterdir() if p.suffix.lower() == ".fxp" and p.is_file()),
+            key=_patch_order,
+        )
+        index = members.index(current) + (-1 if previous else 1)
+        return members[index % len(members)]
+    except (OSError, ValueError):
+        return None
 
 
 def iter_patches(root: PatchRoot) -> Iterator[PatchInfo]:

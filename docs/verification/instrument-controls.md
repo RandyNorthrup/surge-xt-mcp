@@ -6,7 +6,7 @@ The server exposes 49 MCP tools. The target is the documented OSC interface of S
 
 - **Voices.** Start MIDI and frequency notes, address two voices independently, change all five expressions and release with velocity. A timed phrase supports chords, rests, staggered entries and per-note automation. A background score returns an ID for progress checks and score-only stop.
 - **Sound design.** Read the live catalog, set and restore raw and friendly controls, switch oscillators and effects, apply all nine option families, and query depth and mute on an individual modulation route. Deform choices depend on the active algorithm. Captures and recipes accept raw option addresses.
-- **Libraries.** Step forward and backward by patch or category. Load and save through absolute or synth-user-relative paths. Named saves check a complete FXP. A metadata-named save captures the actual FXP and verifies the destination, including when a DAW defers its unnamed save callback.
+- **Libraries.** Step forward and backward by patch or category. A local single-entry category gives immediate guidance and keeps held voices playing. Local stepping follows natural filename order within the sounding patch's directory, including after a save moved the native browser index. Readback recognizes the same patch with or without its FXP extension. A separate client with no shared library exercises native forward and reverse commands. Named saves check a complete FXP. A metadata-named save captures the actual FXP and verifies the destination, including when a DAW defers its unnamed save callback.
 - **Tuning.** Browse a custom directory, set or reset the synth's default SCL and KBM folders, and verify their effect by loading relative files. Restore a known 12-tone/A440 reference with two verified loads.
 - **Change observation.** A second OSC controller loads a different patch. The client follows it through an independent cursor. Exact-address sampling detects confirmed changes on hosts that omit unsolicited broadcasts. Tests also cover filtered long polls, expiry, overflow, cancellation and pagination.
 - **Lifecycle.** Reject invalid scores before the first note. Stop a score while an independently held note continues. Release owned voices on cancellation, send failure, patch change and server shutdown. Local ownership and dispatch results are explicit.
@@ -29,15 +29,15 @@ An initial macOS mixed-workload test also lost the native CLI. The corrected mac
 
 | Configuration | Result |
 | --- | --- |
-| Windows, installed package, Surge XT 1.3.4, real surgepy | 109 passed. The isolated JACK audio test was skipped. All 49 tools were called through MCP. |
-| Linux, Arch on WSL2, native Surge XT 1.3.4, isolated JACK graph | All 110 tests passed, including the digital audio checks and full parameter sweep. The optional preview tool reported the missing surgepy dependency in this environment. |
-| macOS, CoreAudio, official Surge XT 1.3.4 | The native job runs the registered-tool workflow and full instrument control sweep. The implementation check passed both against a CoreAudio virtual output. [Native test results](https://github.com/RandyNorthrup/surge-xt-mcp/actions/runs/46183922615) |
+| Windows, installed package, Surge XT 1.3.4, real surgepy | 114 passed. The isolated JACK audio test was skipped. All 49 tools were called through MCP. |
+| Linux, Arch on WSL2, native Surge XT 1.3.4, isolated JACK graph | All 115 tests passed with a fresh extraction of the matching factory data, including digital audio checks and the full parameter sweep. The optional preview tool reported the missing surgepy dependency in this environment. |
+| macOS, CoreAudio, official Surge XT 1.3.4 | The native job runs the registered-tool workflow and full instrument control sweep on a CoreAudio virtual output. [Current functional checks](https://github.com/RandyNorthrup/surge-xt-mcp/pull/4/checks) |
 | Windows Streamable HTTP client | The client connected to the running standalone instrument, read the displayed filter cutoff and established a live patch-watch cursor. |
-| Portable suite with no running synth | 107 passed. The three opt-in synth checks were skipped. |
+| Portable suite with no running synth | 112 passed. The three opt-in synth checks were skipped. |
 | Static checks | Ruff lint, Ruff format, strict mypy and actionlint passed. |
 | Regression sensitivity | A disposable mutation sent all per-note expressions to a fixed ID. The existing independent-voices test failed. Byte-for-byte restoration passed. [Drill transcript](voice-id-drill.md) |
 
-A final wording change makes the empty-score limit readable. The portable suite, the complete Windows registered-tool workflow, and the voice-identity regression drill passed again after that edit.
+The browse test builds a new category with one FXP, then adds a second, selects it and steps back to the first. It also traverses the factory Templates category and checks the original file after stepping back. A second client without shared folders verifies native forward and backward steps. Windows paths can be compared on a POSIX client and POSIX path case is preserved on Windows clients.
 
 ## Repeating the checks
 

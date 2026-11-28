@@ -142,8 +142,8 @@ Extend the canonical tools with every documented 1.3.4 OSC command family. Test 
       ],
       "status": "verified",
       "evidence": [
-        "INSTRUMENT-CLIENT-CHECK",
-        "INSTRUMENT-FINAL-VOICE-DRILL"
+        "INSTRUMENT-BROWSE-FLOW",
+        "INSTRUMENT-BROWSE-VOICE-DRILL"
       ],
       "blocker": null,
       "superseded_by": null
@@ -850,7 +850,7 @@ Extend the canonical tools with every documented 1.3.4 OSC command family. Test 
         "AC-M2"
       ],
       "kind": "behavior",
-      "status": "pass",
+      "status": "stale",
       "command": [
         "uv",
         "run",
@@ -908,7 +908,7 @@ Extend the canonical tools with every documented 1.3.4 OSC command family. Test 
       ],
       "scope_sha256": "3edbd13d3947972bc98c90ef223c6785b3ebac2616dd2d797b26957d699ef566",
       "red": null,
-      "reason": null
+      "reason": "Local category stepping and cross-platform path comparisons changed. Rechecked the registered tools, live browse directions and voice identity."
     },
     {
       "id": "INSTRUMENT-FINAL-VOICE-DRILL",
@@ -916,7 +916,7 @@ Extend the canonical tools with every documented 1.3.4 OSC command family. Test 
         "AC-M2"
       ],
       "kind": "red",
-      "status": "pass",
+      "status": "stale",
       "command": [
         "uv",
         "run",
@@ -984,6 +984,141 @@ Extend the canonical tools with every documented 1.3.4 OSC command family. Test 
           {"path": "src/surge_xt_mcp/server.py", "sha256": "25de81ce2fb811c56b8ca4b0993060c08b07532b665f1161bcda44aa40167659"}
         ]
       },
+      "reason": "Local category stepping and cross-platform path comparisons changed. Rechecked the registered tools, live browse directions and voice identity."
+    },
+    {
+      "id": "INSTRUMENT-BROWSE-FLOW",
+      "acceptance": [
+        "AC-M2"
+      ],
+      "kind": "behavior",
+      "status": "pass",
+      "command": [
+        "uv",
+        "run",
+        "pytest",
+        "--tb=short"
+      ],
+      "method": "Verified the installed Windows package and the Linux suite with the real synth, including direct and native library browsing, all registered tools and the parameter sweep. Verified the complete workflow separately in the Ardour VST3 session.",
+      "environment": {
+        "platform": "windows",
+        "tools": {
+          "mcp": "1.30.0",
+          "mypy": "2.4.1",
+          "pytest": "9.2.0",
+          "python": "3.12.14",
+          "python-osc": "1.10.3",
+          "ruff": "0.17.6"
+        }
+      },
+      "exit_code": 0,
+      "artifact": {"path": "docs/verification/instrument-controls.md", "sha256": "215f00050019a782491f512da483042f411fb39d9e9c067151631af5b930cdb5"},
+      "inputs": [
+        {"path": ".env.example", "sha256": "b9e7f7f1c8dbeff83ea5aab658ba49de8c6281a05977965616a000b6336aab80"},
+        {"path": ".github/workflows/ci.yml", "sha256": "77f1a292d2fe2db2806104714518596f9f359feb1ec00709771c13f8cdaae53b"},
+        {"path": "AGENTS.md", "sha256": "bdc6fd02d31f7c204f06791aa63bd6a44ee08c4c4b88f8e472975f2f48bdc711"},
+        {"path": "CHANGELOG.md", "sha256": "8e4101b4b7efbca3104ea06bf68c1e2e696db62e29b2558ce0ef6f3c6827a3da"},
+        {"path": "PROJECT_BRIEF.md", "sha256": "d2eda313376c20f5e56ac433ec8895c53686f56811d300f5b2dd3e734dbcd657"},
+        {"path": "README.md", "sha256": "829421a68a344c5ffca177fde6673b969252d0b5f99c2b808ba11643144982eb"},
+        {"path": "docs/OSC.md", "sha256": "b1d7b8f2dd87bdbb6aa91b771cd46ca863166677875a3cbff150ad9e314dc17d"},
+        {"path": "docs/verification/ship-review.md", "sha256": "da91bce2badc8807f8e7236c9aa1c21ee4a3bdf44d52f4fd4fd89307c5cf97da"},
+        {"path": "pyproject.toml", "sha256": "cca21747c2c6ed199d3103406903612c9a9c38b9fcc1ab14a3d2a41d90ef4cae"},
+        {"path": "src/surge_xt_mcp/__init__.py", "sha256": "a30ed46e1e7b8b01cf1901b1ee2ff4c1b8d727d94dee147fbb1da3a62e797315"},
+        {"path": "src/surge_xt_mcp/catalog.py", "sha256": "b77c771142b0a4ae0dc8abb5c959fc8a7ce8a92ed21b75f19823e5aea64fe149"},
+        {"path": "src/surge_xt_mcp/config.py", "sha256": "66d53fc65af502df6ddcf2767733d73bd6ece2367aeb7163da9ca83214d1c7ba"},
+        {"path": "src/surge_xt_mcp/osc_client.py", "sha256": "8f69848829761616e171dbc862795d8dcfa5d9ee2023abe3221fda532f4fc4c8"},
+        {"path": "src/surge_xt_mcp/patches.py", "sha256": "b1bdc6d81e40e8f57cf58168554b2947beb10635b5cd82a96480e796f8860b86"},
+        {"path": "src/surge_xt_mcp/performance.py", "sha256": "ccb41674094adab4bfe99a85c911392681426828352e8a32aee3f48e7f34b95a"},
+        {"path": "src/surge_xt_mcp/render.py", "sha256": "4dd7d51b223990a071a804484f844642609c02cd58f295103de43ba5e854929c"},
+        {"path": "src/surge_xt_mcp/server.py", "sha256": "3303d8c588e128e672e0bde8ac00d6d29b0bad5dc0c75dadd207bb801ef8307c"},
+        {"path": "src/surge_xt_mcp/tunings/12-tone-equal.scl", "sha256": "c87b8ba562a381ed44f99dcb5a2f4e41a58d1934e1a317b79c90cc7a22a59f06"},
+        {"path": "src/surge_xt_mcp/tunings/concert-a440.kbm", "sha256": "b357148326c735b90dde064eed42ab996bfa66e845054afc3936990974032ed6"},
+        {"path": "tests/native-macos.sh", "sha256": "1b1eb659876820df3804e78f24d39897acba48930be8392aebc2e2c8a50adc85"},
+        {"path": "tests/test_catalog_recipes.py", "sha256": "1af6dd9c7142e771d640034cb4173711c0770426c6a8eee254ec699e0366d288"},
+        {"path": "tests/test_mcp_workflows.py", "sha256": "0e197e07b9e2c4ef589a0ce78143e767907b0456cd2d696a177bc54305734cc5"},
+        {"path": "tests/test_osc_and_server.py", "sha256": "1f2ae91e1f07abd0693ded8d0de0b967caa9b297929008fe13c4a95bc9134835"},
+        {"path": "tests/test_patches_config.py", "sha256": "d056efe370a2d206183049bbcb52663f7cc0d469241f88bb48fdfe79834d732b"},
+        {"path": "tests/test_performance_controls.py", "sha256": "738c033ef67a311b4e3253fa85b7a7c0b009676b51fbe91c562373e698d2e7c6"},
+        {"path": "uv.lock", "sha256": "746b55c6ad0d453e0ef7d6496e6f8790758d20cdb586d644e156fb468fec8363"}
+      ],
+      "scope_sha256": "3edbd13d3947972bc98c90ef223c6785b3ebac2616dd2d797b26957d699ef566",
+      "red": null,
+      "reason": null
+    },
+    {
+      "id": "INSTRUMENT-BROWSE-VOICE-DRILL",
+      "acceptance": [
+        "AC-M2"
+      ],
+      "kind": "red",
+      "status": "pass",
+      "command": [
+        "uv",
+        "run",
+        "--no-sync",
+        "python",
+        "build/instrument-test/drill.py"
+      ],
+      "method": "The disposable fixed-ID mutation fails the independent voices check. Restoring the original source restores a pass.",
+      "environment": {
+        "platform": "windows",
+        "tools": {
+          "mcp": "1.30.0",
+          "mypy": "2.4.1",
+          "pytest": "9.2.0",
+          "python": "3.12.14",
+          "python-osc": "1.10.3",
+          "ruff": "0.17.6"
+        }
+      },
+      "exit_code": 0,
+      "artifact": {"path": "docs/verification/voice-id-drill.md", "sha256": "d5512f50237f88d62afdc2f00ff15c0501172f4814b2ad1f1619652105458dc3"},
+      "inputs": [
+        {"path": ".env.example", "sha256": "b9e7f7f1c8dbeff83ea5aab658ba49de8c6281a05977965616a000b6336aab80"},
+        {"path": ".github/workflows/ci.yml", "sha256": "77f1a292d2fe2db2806104714518596f9f359feb1ec00709771c13f8cdaae53b"},
+        {"path": "AGENTS.md", "sha256": "bdc6fd02d31f7c204f06791aa63bd6a44ee08c4c4b88f8e472975f2f48bdc711"},
+        {"path": "CHANGELOG.md", "sha256": "8e4101b4b7efbca3104ea06bf68c1e2e696db62e29b2558ce0ef6f3c6827a3da"},
+        {"path": "PROJECT_BRIEF.md", "sha256": "d2eda313376c20f5e56ac433ec8895c53686f56811d300f5b2dd3e734dbcd657"},
+        {"path": "README.md", "sha256": "829421a68a344c5ffca177fde6673b969252d0b5f99c2b808ba11643144982eb"},
+        {"path": "docs/OSC.md", "sha256": "b1d7b8f2dd87bdbb6aa91b771cd46ca863166677875a3cbff150ad9e314dc17d"},
+        {"path": "docs/verification/ship-review.md", "sha256": "da91bce2badc8807f8e7236c9aa1c21ee4a3bdf44d52f4fd4fd89307c5cf97da"},
+        {"path": "pyproject.toml", "sha256": "cca21747c2c6ed199d3103406903612c9a9c38b9fcc1ab14a3d2a41d90ef4cae"},
+        {"path": "src/surge_xt_mcp/__init__.py", "sha256": "a30ed46e1e7b8b01cf1901b1ee2ff4c1b8d727d94dee147fbb1da3a62e797315"},
+        {"path": "src/surge_xt_mcp/catalog.py", "sha256": "b77c771142b0a4ae0dc8abb5c959fc8a7ce8a92ed21b75f19823e5aea64fe149"},
+        {"path": "src/surge_xt_mcp/config.py", "sha256": "66d53fc65af502df6ddcf2767733d73bd6ece2367aeb7163da9ca83214d1c7ba"},
+        {"path": "src/surge_xt_mcp/osc_client.py", "sha256": "8f69848829761616e171dbc862795d8dcfa5d9ee2023abe3221fda532f4fc4c8"},
+        {"path": "src/surge_xt_mcp/patches.py", "sha256": "b1bdc6d81e40e8f57cf58168554b2947beb10635b5cd82a96480e796f8860b86"},
+        {"path": "src/surge_xt_mcp/performance.py", "sha256": "ccb41674094adab4bfe99a85c911392681426828352e8a32aee3f48e7f34b95a"},
+        {"path": "src/surge_xt_mcp/render.py", "sha256": "4dd7d51b223990a071a804484f844642609c02cd58f295103de43ba5e854929c"},
+        {"path": "src/surge_xt_mcp/server.py", "sha256": "3303d8c588e128e672e0bde8ac00d6d29b0bad5dc0c75dadd207bb801ef8307c"},
+        {"path": "src/surge_xt_mcp/tunings/12-tone-equal.scl", "sha256": "c87b8ba562a381ed44f99dcb5a2f4e41a58d1934e1a317b79c90cc7a22a59f06"},
+        {"path": "src/surge_xt_mcp/tunings/concert-a440.kbm", "sha256": "b357148326c735b90dde064eed42ab996bfa66e845054afc3936990974032ed6"},
+        {"path": "tests/native-macos.sh", "sha256": "1b1eb659876820df3804e78f24d39897acba48930be8392aebc2e2c8a50adc85"},
+        {"path": "tests/test_catalog_recipes.py", "sha256": "1af6dd9c7142e771d640034cb4173711c0770426c6a8eee254ec699e0366d288"},
+        {"path": "tests/test_mcp_workflows.py", "sha256": "0e197e07b9e2c4ef589a0ce78143e767907b0456cd2d696a177bc54305734cc5"},
+        {"path": "tests/test_osc_and_server.py", "sha256": "1f2ae91e1f07abd0693ded8d0de0b967caa9b297929008fe13c4a95bc9134835"},
+        {"path": "tests/test_patches_config.py", "sha256": "d056efe370a2d206183049bbcb52663f7cc0d469241f88bb48fdfe79834d732b"},
+        {"path": "tests/test_performance_controls.py", "sha256": "738c033ef67a311b4e3253fa85b7a7c0b009676b51fbe91c562373e698d2e7c6"},
+        {"path": "uv.lock", "sha256": "746b55c6ad0d453e0ef7d6496e6f8790758d20cdb586d644e156fb468fec8363"}
+      ],
+      "scope_sha256": "3edbd13d3947972bc98c90ef223c6785b3ebac2616dd2d797b26957d699ef566",
+      "red": {
+        "mutation": "Send the per-note expression to a fixed note ID.",
+        "baseline_exit": 0,
+        "mutated_exit": 1,
+        "restored_exit": 0,
+        "expected_diagnostic": "assert (f\"/ne/{parameter}\", (901.0, value)) in synth.packets",
+        "observed_diagnostic": "assert (f\"/ne/{parameter}\", (901.0, value)) in synth.packets",
+        "before": [
+          {"path": "src/surge_xt_mcp/server.py", "sha256": "3303d8c588e128e672e0bde8ac00d6d29b0bad5dc0c75dadd207bb801ef8307c"}
+        ],
+        "mutated": [
+          {"path": "src/surge_xt_mcp/server.py", "sha256": "3ba8f1780f5a47e1d52a26395706b7e9313c7811330b76819b0d4188f321b406"}
+        ],
+        "after": [
+          {"path": "src/surge_xt_mcp/server.py", "sha256": "3303d8c588e128e672e0bde8ac00d6d29b0bad5dc0c75dadd207bb801ef8307c"}
+        ]
+      },
       "reason": null
     }
   ],
@@ -993,28 +1128,28 @@ Extend the canonical tools with every documented 1.3.4 OSC command family. Test 
       {"path": ".env.example", "sha256": "b9e7f7f1c8dbeff83ea5aab658ba49de8c6281a05977965616a000b6336aab80"},
       {"path": ".github/workflows/ci.yml", "sha256": "77f1a292d2fe2db2806104714518596f9f359feb1ec00709771c13f8cdaae53b"},
       {"path": "AGENTS.md", "sha256": "bdc6fd02d31f7c204f06791aa63bd6a44ee08c4c4b88f8e472975f2f48bdc711"},
-      {"path": "CHANGELOG.md", "sha256": "9470c22f5988b0b7e26db1ebe1efda1345ec615dd1e6641275201879bfc0c78a"},
+      {"path": "CHANGELOG.md", "sha256": "8e4101b4b7efbca3104ea06bf68c1e2e696db62e29b2558ce0ef6f3c6827a3da"},
       {"path": "PROJECT_BRIEF.md", "sha256": "d2eda313376c20f5e56ac433ec8895c53686f56811d300f5b2dd3e734dbcd657"},
-      {"path": "README.md", "sha256": "9509d75633e26392c67ff8b398df39606c0bb821a1350a0677aef2641cd58816"},
-      {"path": "docs/OSC.md", "sha256": "83c429a8164a73ec45f42f3afe86a93ef35541870e9d82e21f7d1ad241af207f"},
+      {"path": "README.md", "sha256": "829421a68a344c5ffca177fde6673b969252d0b5f99c2b808ba11643144982eb"},
+      {"path": "docs/OSC.md", "sha256": "b1d7b8f2dd87bdbb6aa91b771cd46ca863166677875a3cbff150ad9e314dc17d"},
       {"path": "docs/verification/ship-review.md", "sha256": "da91bce2badc8807f8e7236c9aa1c21ee4a3bdf44d52f4fd4fd89307c5cf97da"},
       {"path": "pyproject.toml", "sha256": "cca21747c2c6ed199d3103406903612c9a9c38b9fcc1ab14a3d2a41d90ef4cae"},
       {"path": "src/surge_xt_mcp/__init__.py", "sha256": "a30ed46e1e7b8b01cf1901b1ee2ff4c1b8d727d94dee147fbb1da3a62e797315"},
       {"path": "src/surge_xt_mcp/catalog.py", "sha256": "b77c771142b0a4ae0dc8abb5c959fc8a7ce8a92ed21b75f19823e5aea64fe149"},
       {"path": "src/surge_xt_mcp/config.py", "sha256": "66d53fc65af502df6ddcf2767733d73bd6ece2367aeb7163da9ca83214d1c7ba"},
       {"path": "src/surge_xt_mcp/osc_client.py", "sha256": "8f69848829761616e171dbc862795d8dcfa5d9ee2023abe3221fda532f4fc4c8"},
-      {"path": "src/surge_xt_mcp/patches.py", "sha256": "bfbe308b410b7d1cc975388f1ec802423d1f3813c820c784ad791d997db47e69"},
+      {"path": "src/surge_xt_mcp/patches.py", "sha256": "b1bdc6d81e40e8f57cf58168554b2947beb10635b5cd82a96480e796f8860b86"},
       {"path": "src/surge_xt_mcp/performance.py", "sha256": "ccb41674094adab4bfe99a85c911392681426828352e8a32aee3f48e7f34b95a"},
       {"path": "src/surge_xt_mcp/render.py", "sha256": "4dd7d51b223990a071a804484f844642609c02cd58f295103de43ba5e854929c"},
-      {"path": "src/surge_xt_mcp/server.py", "sha256": "25de81ce2fb811c56b8ca4b0993060c08b07532b665f1161bcda44aa40167659"},
+      {"path": "src/surge_xt_mcp/server.py", "sha256": "3303d8c588e128e672e0bde8ac00d6d29b0bad5dc0c75dadd207bb801ef8307c"},
       {"path": "src/surge_xt_mcp/tunings/12-tone-equal.scl", "sha256": "c87b8ba562a381ed44f99dcb5a2f4e41a58d1934e1a317b79c90cc7a22a59f06"},
       {"path": "src/surge_xt_mcp/tunings/concert-a440.kbm", "sha256": "b357148326c735b90dde064eed42ab996bfa66e845054afc3936990974032ed6"},
       {"path": "tests/native-macos.sh", "sha256": "1b1eb659876820df3804e78f24d39897acba48930be8392aebc2e2c8a50adc85"},
       {"path": "tests/test_catalog_recipes.py", "sha256": "1af6dd9c7142e771d640034cb4173711c0770426c6a8eee254ec699e0366d288"},
-      {"path": "tests/test_mcp_workflows.py", "sha256": "58b404c345f387a74be6839bf6c0468549fa6f9ef5df75fc2455395b0cd041c4"},
+      {"path": "tests/test_mcp_workflows.py", "sha256": "0e197e07b9e2c4ef589a0ce78143e767907b0456cd2d696a177bc54305734cc5"},
       {"path": "tests/test_osc_and_server.py", "sha256": "1f2ae91e1f07abd0693ded8d0de0b967caa9b297929008fe13c4a95bc9134835"},
       {"path": "tests/test_patches_config.py", "sha256": "d056efe370a2d206183049bbcb52663f7cc0d469241f88bb48fdfe79834d732b"},
-      {"path": "tests/test_performance_controls.py", "sha256": "e02a1983f87e92e183a783e99fa5fa695eb9f55b12579809f035975e4930db11"},
+      {"path": "tests/test_performance_controls.py", "sha256": "738c033ef67a311b4e3253fa85b7a7c0b009676b51fbe91c562373e698d2e7c6"},
       {"path": "uv.lock", "sha256": "746b55c6ad0d453e0ef7d6496e6f8790758d20cdb586d644e156fb468fec8363"}
     ],
     "environment": {
@@ -1032,8 +1167,8 @@ Extend the canonical tools with every documented 1.3.4 OSC command family. Test 
       "TASK-M2"
     ],
     "pending_operations": [],
-    "next_action": "Use the expressive score example and inspect named voice and option readback in an MCP session.",
-    "source_revision": "b36dd67667518124c76ab2cbd3a3311f459ac089"
+    "next_action": "Audition Night Relay or use the expressive score example with a running instrument.",
+    "source_revision": "35ebe7b2b0a0624917e6cdeab1f746ed3548c1e6"
   }
 }
 ```

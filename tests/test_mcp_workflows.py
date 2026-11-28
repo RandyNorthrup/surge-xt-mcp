@@ -322,7 +322,8 @@ async def test_disposable_synth(tmp_path: Path) -> None:
         await checked("save_patch", name=str(target), user=False, overwrite=True)
         if "SURGE_USER_PATCH_DIR" in env:
             # Run native-folder writes only against the explicitly disposable test library.
-            relative = f"MCP verification/{uuid.uuid4().hex}.fxp"
+            category_dir = f"MCP verification {uuid.uuid4().hex}"
+            relative = f"{category_dir}/First.fxp"
             native = await checked("save_patch", name=relative, use_synth_user_folder=True)
             shared = Path(env["SURGE_USER_PATCH_DIR"]) / relative
             assert Path(native["path"]) == shared and shared.read_bytes()[:4] == b"CcnK"
@@ -333,7 +334,23 @@ async def test_disposable_synth(tmp_path: Path) -> None:
             )["via"] == "save_user"
             await checked("load_patch", path=relative, use_synth_user_folder=True)
             assert not (await invoke("save_patch", name=relative, use_synth_user_folder=True))["ok"]
-        await checked("next_patch")
+            singleton = await invoke("next_patch")
+            assert not singleton["ok"] and "only one patch" in singleton["error"]
+            second = f"{category_dir}/Second.fxp"
+            await checked("save_patch", name=second, use_synth_user_folder=True)
+            await checked("load_patch", path=relative, use_synth_user_folder=True)
+            for reverse, wanted in ((False, second), (True, relative)):
+                selected = await checked("next_patch", previous=reverse)
+                assert Path(selected["current_patch"]).with_suffix(".fxp") == (
+                    Path(env["SURGE_USER_PATCH_DIR"]) / wanted
+                )
+        factory_start = await checked("load_patch", name="Init Saw")
+        forward = await checked("next_patch")
+        backward = await checked("next_patch", previous=True)
+        original = Path(factory_start["path"])
+        assert Path(forward["current_patch"]).parent == original.parent
+        assert Path(forward["current_patch"]).stem != original.stem
+        assert Path(backward["current_patch"]).with_suffix(".fxp") == original
         await checked("random_patch")
         await checked("load_patch", path=str(target))
         assert (await checked("get_parameter", parameter="osc_type"))["value"] == 2
@@ -379,6 +396,25 @@ async def test_disposable_synth(tmp_path: Path) -> None:
             )
             assert result.get("ok") or result.get("reason")
         assert called == registered, (registered - called, called - registered)
+
+    # A client without shared libraries uses the synth's native step commands in both directions.
+    hidden_root = str(tmp_path / "no-shared-library")
+    remote_env = {**env, "SURGE_DATA_DIR": hidden_root, "SURGE_USER_PATCH_DIR": hidden_root}
+    async with session("stdio", remote_env) as remote:
+        for _ in range(16):
+            moved = await call(remote, "next_patch", category=True)
+            assert moved["ok"], moved
+            first = Path(moved["current_patch"])
+            if len(list(first.parent.glob("*.fxp"))) > 1:
+                break
+        else:
+            pytest.fail("Expected an installed category containing multiple patches")
+        step = await call(remote, "next_patch")
+        back = await call(remote, "next_patch", previous=True)
+        assert step["ok"] and back["ok"], (step, back)
+        assert Path(step["current_patch"]).parent == first.parent
+        assert Path(step["current_patch"]).stem != first.stem
+        assert Path(back["current_patch"]).with_suffix(".fxp") == first.with_suffix(".fxp")
 
 
 def test_cli_doctor_failure_is_json() -> None:

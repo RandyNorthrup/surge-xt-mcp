@@ -10,6 +10,7 @@ All notable changes to this project are documented here. Format follows
 - Added exact-address readback monitoring for hosts that omit change broadcasts. Same-path patch reloads now require fresh path transitions, and repeated audition notes get independent IDs.
 - Added independent held voices, all five per-note expressions, release velocity and beat-based polyphonic playback. Cancellation and patch changes release the affected voices.
 - Added category navigation, native user-folder and metadata-named patch saves, individual modulation-route queries, default tuning folder selection/reset, relative tuning loads and concert-pitch restoration.
+- Local patch stepping follows the sounding patch's category after saves or file imports. A single-patch category preserves held notes and explains how to switch categories.
 - Added verified active-algorithm deform controls, legacy OSC text parameter decoding and patch notifications, XDG user-library discovery and a separate timeout for patch I/O.
 
 - The second 0.2.0 release candidate reports the 1.3.0 legacy-protocol response with upgrade guidance, includes queue time in OSC query deadlines and corrects the package summary. The verified live target is Surge XT 1.3.4.

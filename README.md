@@ -112,7 +112,7 @@ To follow a patch loaded from another controller, start `poll_osc_changes` with 
 
 For a longer score, use `background=true`. The tool returns a performance ID immediately. `performance_status` reports progress and the final outcome. `stop_performance` releases only the voices from that score, so individually held notes can continue.
 
-Use `next_patch(category=true)` to move between categories. Set `use_synth_user_folder=true` to load or save relative to a shared user patch library. A named save verifies a complete FXP. Omitting the name derives the destination from a synth-produced FXP snapshot and verifies the saved file. Existing patches still require `overwrite=true`.
+Use `next_patch()` to move within a category and `next_patch(category=true)` to move between categories. A local category with one patch returns directions for reaching another category and keeps held notes playing. Set `use_synth_user_folder=true` to load or save relative to a shared user patch library. A named save verifies a complete FXP. Omitting the name derives the destination from a synth-produced FXP snapshot and verifies the saved file. Existing patches still require `overwrite=true`.
 
 When a parameter supports deform, `get_parameter` returns mode numbers and labels for its active algorithm. Apply one with `set_parameter_option(option="deform")`. JSON object keys are strings. Pass the selected mode as an integer.
 
