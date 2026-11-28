@@ -8,6 +8,7 @@ Surge XT 1.3+ instance; patch-library and recipe tools also work offline.
 from __future__ import annotations
 
 import time
+from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP
 
@@ -118,15 +119,17 @@ def list_patches(
 
 @mcp.tool()
 def load_patch(name: str = "", path: str = "", user: bool = False) -> dict[str, object]:
-    """Load a patch in Surge XT by name (searched in the library) or absolute
-    .fxp path. With user=True, the name/path is resolved inside the user patch
-    folder. Requires Surge XT running with OSC In enabled."""
+    """Load a patch in Surge XT by name (searched in the library) or by path.
+    Relative paths with user=True resolve inside the user patch folder. Loads
+    always use absolute paths: Surge XT's load_user can glue the name onto
+    the folder on some systems. Requires Surge XT with OSC In enabled."""
     osc = client()
     if path.strip():
         target = path.strip()
-        if user:
-            osc.send("/patch/load_user", target.removesuffix(".fxp"))
-            return {"loaded": True, "via": "load_user", "patch": target}
+        if user and not Path(target).is_absolute():
+            user_dir = patches.user_patches_dir()
+            if user_dir is not None:
+                target = str(user_dir / target)
         osc.send("/patch/load", target.removesuffix(".fxp"))
         return {"loaded": True, "via": "load", "patch": target}
     found = patches.find_patch(name)
@@ -144,12 +147,35 @@ def load_patch(name: str = "", path: str = "", user: bool = False) -> dict[str, 
 
 @mcp.tool()
 def save_patch(name: str, user: bool = True) -> dict[str, object]:
-    """Save the current sound as a patch. user=True writes into Documents/Surge XT/Patches."""
+    """Save the current sound as a patch and verify the .fxp file lands on
+    disk. user=True writes into the Surge XT user patch folder. Absolute
+    paths are used because Surge XT's save_user can glue the file name onto
+    the folder path on some systems."""
     clean = name.strip().removesuffix(".fxp")
     if not clean:
         return {"saved": False, "error": "Patch name must not be empty."}
-    client().send("/patch/save_user" if user else "/patch/save", clean)
-    return {"saved": True, "name": clean, "user": user}
+    if user:
+        user_dir = patches.user_patches_dir()
+        if user_dir is None:
+            return {"saved": False, "error": "Could not locate the Surge XT user patch folder."}
+        target = user_dir / f"{clean}.fxp"
+        send_arg = str(target.with_suffix(""))
+    else:
+        target = Path(f"{clean}.fxp")
+        send_arg = clean
+    client().send("/patch/save", send_arg)
+    # Surge saves asynchronously on its message thread; poll for the file.
+    deadline = time.monotonic() + _VERIFY_DEADLINE_S
+    while time.monotonic() < deadline:
+        if target.exists():
+            return {"saved": True, "verified": True, "name": clean, "path": str(target)}
+        time.sleep(0.1)
+    return {
+        "saved": False,
+        "verified": False,
+        "name": clean,
+        "error": f"Surge XT did not write {target} within {_VERIFY_DEADLINE_S:.1f}s.",
+    }
 
 
 @mcp.tool()
@@ -652,13 +678,33 @@ def stop_notes() -> dict[str, object]:
 
 @mcp.tool()
 def set_macro(number: int, value: float) -> dict[str, object]:
-    """Move performance macro 1-8 to a normalized value 0.0-1.0."""
+    """Move performance macro 1-8 to a normalized value 0.0-1.0. Macros are
+    smoothed by Surge XT, so the result is verified by polling readback."""
     if not 1 <= number <= 8:
         return {"ok": False, "error": "Macro number must be 1-8."}
     if not 0.0 <= value <= 1.0:
         return {"ok": False, "error": "Value must be 0.0-1.0."}
-    client().send(f"/param/macro/{number}", float(value))
-    return {"ok": True, "macro": number, "value": value}
+    address = f"/param/macro/{number}"
+    client().send(address, float(value))
+    verified, observed, display = _verify(address, float(value), "float")
+    if not verified:
+        return {
+            "ok": False,
+            "macro": number,
+            "value": value,
+            "verified": False,
+            "observed": observed,
+            "display": display,
+            "error": "Sent, but Surge XT did not confirm the macro value in time.",
+        }
+    return {
+        "ok": True,
+        "macro": number,
+        "value": value,
+        "verified": True,
+        "observed": observed,
+        "display": display,
+    }
 
 
 @mcp.tool()

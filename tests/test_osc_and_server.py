@@ -69,6 +69,31 @@ def test_osc_query_roundtrip() -> None:
     assert any(addr == "/mnote" for addr, _ in fake.received)
 
 
+def test_verify_after_write(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """_verify confirms fresh values and honestly reports stale ones."""
+    from surge_xt_mcp import server
+    from surge_xt_mcp.osc_client import OscReply, QueryResult
+
+    class FakeClient:
+        def __init__(self, value: float) -> None:
+            self.value = value
+
+        def query(self, address: str, timeout: float | None = None) -> QueryResult:
+            return QueryResult(
+                address=address,
+                replies=[OscReply(address, (self.value, "41.957 %"))],
+            )
+
+    monkeypatch.setattr(server, "_client", FakeClient(0.42))
+    ok, observed, _display = server._verify("/param/macro/1", 0.42, "float")
+    assert ok and observed == 0.42
+
+    monkeypatch.setattr(server, "_client", FakeClient(0.0))
+    monkeypatch.setattr(server, "_VERIFY_DEADLINE_S", 0.2)
+    stale_ok, stale_observed, _ = server._verify("/param/macro/1", 0.42, "float")
+    assert not stale_ok and stale_observed == 0.0
+
+
 def test_render_unavailable_is_honest() -> None:
     status = render_status()
     # In CI surgepy is absent; the tool must say so, never fake audio.

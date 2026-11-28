@@ -6,6 +6,21 @@ All notable changes to this project are documented here. Format follows
 
 ## [Unreleased]
 
+## [0.1.0b2] - 2026-11-28
+
+### Fixed
+
+- `set_macro` now verifies by polling readback (Surge XT smooths macro
+  values, so immediate reads showed stale values) and reports `verified`,
+  the observed value, and the display string.
+- `save_patch` and user-relative `load_patch` use absolute paths and
+  `save_patch` verifies the .fxp file exists on disk. Surge XT's
+  save_user/load_user could glue the file name onto the folder path
+  (writing `Patches<Name>.fxp` next to the folder) on some systems.
+- Added a regression test proving verify-after-write confirms fresh values
+  and honestly reports stale ones. Full live sweep (all 23 tools plus
+  resources and prompts) passes against a running Surge XT.
+
 ## [0.1.0b1] - 2026-11-28
 
 ### Fixed
@@ -45,6 +60,7 @@ All notable changes to this project are documented here. Format follows
 - Professional public-repo setup: README banner/badges, social preview
   artwork, client config examples, CI matrix, issue/PR templates.
 
-[Unreleased]: https://github.com/RandyNorthrup/surge-xt-mcp/compare/v0.1.0b1...HEAD
+[Unreleased]: https://github.com/RandyNorthrup/surge-xt-mcp/compare/v0.1.0b2...HEAD
+[0.1.0b2]: https://github.com/RandyNorthrup/surge-xt-mcp/releases/tag/v0.1.0b2
 [0.1.0b1]: https://github.com/RandyNorthrup/surge-xt-mcp/releases/tag/v0.1.0b1
 [0.1.0b0]: https://github.com/RandyNorthrup/surge-xt-mcp/releases/tag/v0.1.0b0

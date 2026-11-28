@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "surge-xt-mcp"
-version = "0.1.0b1"
+version = "0.1.0b2"
 description = "Professional MCP server for Surge XT — AI sound design, live OSC control, patch management, and offline rendering"
 readme = "README.md"
 license = { text = "MIT" }
