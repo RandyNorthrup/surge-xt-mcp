@@ -66,4 +66,8 @@ Support searchable live parameter and FX discovery, modulation inspection, perfo
 
 ## Synth compatibility finding
 
-The original beta targeted the 1.3 series. The 1.3.0 dispatcher rejects current-patch queries and returns parameter values as strings. The current server requires typed replies and current-patch readback for its live workflows. The tested live target is 1.3.4. Full compatibility with the original 1.3.0 target remains open. Offline library and recipe tools run independently.
+The original beta targeted the 1.3 series. The 1.3.0 dispatcher rejects current-patch queries and returns parameter values as strings. The current server requires typed replies and current-patch readback for its live workflows. The tested live target is 1.3.4. Legacy parameter text and patch-loaded notifications have dedicated compatibility paths. Operations missing from the older synth report their capability or dispatch-only result. Offline library and recipe tools run independently.
+
+## Instrument functionality
+
+Cover every command family in the documented Surge XT 1.3.4 OSC interface. Include independently held MIDI/frequency voices, all five note expressions, timed polyphonic performance, category navigation, deformation, individual modulation routes, and tuning search-folder selection/reset. Verify operations from live replies when available and describe send-only operations explicitly.

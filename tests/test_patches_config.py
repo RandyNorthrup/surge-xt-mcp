@@ -84,3 +84,16 @@ def test_tuning_library(tmp_path: Path, monkeypatch) -> None:  # type: ignore[no
         {"name": "Just", "kind": "scl", "path": str(lib / "Just.scl")}
     ]
     assert server.list_tunings(limit=1)["next_offset"] == 1
+
+
+def test_xdg_user_library_follows_synth_paths(tmp_path: Path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    config = tmp_path / "config"
+    config.mkdir()
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(config))
+    assert patches._linux_user_patches(tmp_path) == tmp_path / ".Surge XT" / "Patches"
+    (tmp_path / "Documents").mkdir()
+    assert patches._linux_user_patches(tmp_path) == tmp_path / "Documents" / "Surge XT" / "Patches"
+    (config / "user-dirs.dirs").write_text('XDG_DOCUMENTS_DIR="$HOME/Studio docs"', encoding="utf8")
+    assert (
+        patches._linux_user_patches(tmp_path) == tmp_path / "Studio docs" / "Surge XT" / "Patches"
+    )

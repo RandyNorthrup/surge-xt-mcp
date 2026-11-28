@@ -41,6 +41,9 @@ jobs:
           uv run --no-sync python -I -c "from pathlib import Path; import sysconfig, surge_xt_mcp; assert Path(surge_xt_mcp.__file__).is_relative_to(sysconfig.get_path('purelib'))"
       - name: Test installed package
         run: uv run --no-sync pytest
+      - name: Exercise the native Surge XT instrument
+        if: matrix.os == 'macos-latest' && matrix.python == '3.12'
+        run: bash tests/native-macos.sh
       - name: Audit dependencies
         run: |
           uv export --locked --no-dev --no-emit-project --format requirements-txt -o audit-requirements.txt

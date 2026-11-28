@@ -16,6 +16,7 @@ DEFAULT_OSC_SEND_PORT = 53280
 DEFAULT_OSC_RECV_PORT = 53281
 MAX_OSC_TIMEOUT = 30.0
 DEFAULT_OSC_TIMEOUT = 2.0
+DEFAULT_PATCH_TIMEOUT = 15.0
 DEFAULT_HTTP_HOST = "127.0.0.1"
 DEFAULT_HTTP_PORT = 8000
 
@@ -58,6 +59,7 @@ class ServerConfig:
 
     osc_listen_host: str = DEFAULT_OSC_HOST
     http_public_host: str = ""
+    patch_timeout: float = DEFAULT_PATCH_TIMEOUT
 
     @classmethod
     def from_env(cls) -> ServerConfig:
@@ -70,6 +72,7 @@ class ServerConfig:
             osc_send_port=_env_port("SURGE_OSC_SEND_PORT", DEFAULT_OSC_SEND_PORT),
             osc_recv_port=_env_port("SURGE_OSC_RECV_PORT", DEFAULT_OSC_RECV_PORT),
             osc_timeout=_env_float("SURGE_OSC_TIMEOUT", DEFAULT_OSC_TIMEOUT),
+            patch_timeout=_env_float("SURGE_PATCH_TIMEOUT", DEFAULT_PATCH_TIMEOUT),
             transport=transport,
             http_host=os.environ.get("MCP_HTTP_HOST", DEFAULT_HTTP_HOST).strip()
             or DEFAULT_HTTP_HOST,

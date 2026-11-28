@@ -22,7 +22,7 @@ import math
 import re
 from dataclasses import dataclass
 
-from surge_xt_mcp.osc_client import QueryResult
+from surge_xt_mcp.osc_client import QueryResult, legacy_parameter
 
 OSC_TYPES: tuple[str, ...] = (
     "Classic",
@@ -489,6 +489,18 @@ def search_catalog(query: str = "", section: str = "") -> list[ParamSpec]:
     return results
 
 
+PARAMETER_OPTIONS = frozenset(
+    ("abs", "enable", "extend", "tempo_sync", "deform", "const_rate", "gliss", "retrig", "curve")
+)
+
+
+def option_parts(address: str) -> tuple[str, str] | None:
+    base, _, last = address.rpartition("/")
+    if last.endswith("+") and last[:-1] in PARAMETER_OPTIONS and base.startswith("/param/"):
+        return base, last[:-1]
+    return None
+
+
 def resolve_address(
     name: str, scene: str = "a", osc: int = 1, unit: int = 1, lfo: int = 1
 ) -> str | None:
@@ -496,7 +508,8 @@ def resolve_address(
     raw = name.strip()
     if scene.lower() not in {"a", "b"} or osc not in range(1, 4):
         return None
-    if re.fullmatch(r"/param/(?:[a-zA-Z0-9_]+/)*[a-zA-Z0-9_]+", raw):
+    parts = option_parts(raw)
+    if re.fullmatch(r"/param/(?:[a-zA-Z0-9_]+/)*[a-zA-Z0-9_]+", parts[0] if parts else raw):
         return raw
     spec = get_spec(raw)
     if spec is None:
@@ -539,9 +552,110 @@ def live_parameters(result: QueryResult) -> list[dict[str, object]]:
         row = rows.setdefault(base, {"address": base})
         if reply.address.startswith("/doc/"):
             row.update(read_doc(reply.args) or {})
+        elif legacy := legacy_parameter(reply.args):
+            row.update(value=legacy[0], display=legacy[1], kind=legacy[2])
         elif reply.args and isinstance(reply.args[0], (int, float)):
             row["value"] = reply.args[0]
             row["display"] = reply.args[1] if len(reply.args) > 1 else None
             if base.startswith("/param/macro/"):
                 row.update(kind="float", min=0.0, max=1.0)
     return [rows[a] for a in sorted(rows) if "value" in rows[a]]
+
+
+# Surge XT 1.3.4 Parameter::has_deformoptions and the parameter context menus.
+# OSC advertises option names and current values, but omits mode labels and bounds.
+_LFO_DEFORM_COUNTS = (3, 3, 0, 3, 0, 2, 3, 2, 0, 3)
+_RING_MODES = (
+    "Ring",
+    "XOR 4 gradients 0",
+    "XOR 4 gradients 1",
+    "XOR 4 gradients 2",
+    "XOR 4 gradients 3 legacy",
+    "XOR 4 gradients 4 legacy",
+    "XOR 4 gradients 3",
+    "XOR 4 gradients 4",
+    "XOR 9 gradients 0",
+    "XOR 9 gradients 1",
+    "XOR 9 gradients 2",
+    "XOR 9 gradients 3",
+    "XOR 9 gradients 4",
+)
+_FX_DEFORM = {
+    (1, "param3"): (
+        "Disabled",
+        "Cubic soft clip",
+        "Tanh soft clip",
+        "Hard clip 0 dBFS",
+        "Hard clip +18 dBFS",
+    ),
+    (23, "param1"): ("Normal", "Medium", "High", "Very high"),
+    (28, "param2"): ("Stereo", "Mono"),
+}
+
+
+_SCENE_DEFORM = {
+    "highpass": {i: f"{12 * (i + 1)} dB/oct" for i in range(4)},
+    "mixer/rm1x2/volume": dict(enumerate(_RING_MODES)),
+    "mixer/rm2x3/volume": dict(enumerate(_RING_MODES)),
+    "mixer/noise/color": {0: "Stereo", 1: "Mono"},
+    "aeg/release": {0: "Normal", 1: "Freeze release at sustain"},
+}
+
+
+def deform_type_address(address: str) -> str | None:
+    if re.fullmatch(
+        r"/param/(?:[ab]/(?:osc|[vs]lfo)/[1-6]|fx/(?:[ab]|send|global)/[1-4])/(?:param[0-9]+|deform)",
+        address,
+    ):
+        return address.rsplit("/", 1)[0] + "/type"
+    return None
+
+
+def deform_modes(address: str, algorithm: int | None) -> dict[int, str] | None:
+    """Return source-backed mode numbers. None denotes an OSC integer without a UI enumeration."""
+    parts = address.split("/")
+    selector = parts[-1]
+    if parts[2] == "fx":
+        names = _FX_DEFORM.get((algorithm, selector)) if algorithm is not None else None
+        return dict(enumerate(names)) if names is not None else None
+    control = "/".join(parts[3:])
+    if control in _SCENE_DEFORM:
+        return dict(_SCENE_DEFORM[control])
+    if (
+        parts[3] in ("vlfo", "slfo")
+        and algorithm is not None
+        and 0 <= algorithm < len(_LFO_DEFORM_COUNTS)
+    ):
+        count = _LFO_DEFORM_COUNTS[algorithm]
+        return {i: f"Type {i + 1}" for i in range(count)} if count else {0: "Default"}
+    if parts[3] == "osc":
+        return _osc_deform_modes(algorithm, selector)
+    return None
+
+
+def _osc_deform_modes(algorithm: int | None, selector: str) -> dict[int, str] | None:
+    if algorithm in (1, 5, 6):
+        return {0: "Surge feedback", 1: "Vintage FM feedback"}
+    if algorithm == 11:
+        return {0: "Standard mask", 1: "Ramp unmasked above threshold"}
+    if algorithm == 8:
+        return {
+            wave | sub | sync: f"{name}, {subname}, {syncname}"
+            for wave, name in enumerate(("Triangle", "Square", "Sine"))
+            for sub, subname in ((0, "normal octave"), (1024, "sub octave"))
+            for sync, syncname in ((0, "follows sync"), (2048, "skips sync"))
+        }
+    if algorithm == 9 and selector == "param2":
+        return {
+            os | interp: f"{os_name}, {interp_name}"
+            for os, os_name in ((0, "default oversampling"), (2, "1x"), (4, "2x"))
+            for interp, interp_name in (
+                (0, "default interpolation"),
+                (8, "zero order hold"),
+                (16, "linear"),
+                (32, "sinc"),
+            )
+        }
+    if algorithm == 9 and selector == "param7":
+        return {0: "Default", 64: "Static", 128: "Keytrack", 256: "Compensate"}
+    return None

@@ -5,6 +5,8 @@ Queries share a single reply port. Only the active query collects matching messa
 
 from __future__ import annotations
 
+import math
+import re
 import socket
 import threading
 import time
@@ -15,6 +17,37 @@ from pythonosc.osc_server import BlockingOSCUDPServer
 from pythonosc.udp_client import SimpleUDPClient
 
 from surge_xt_mcp.config import ServerConfig
+
+
+def wire_integer(value: int) -> bool:
+    """Surge casts OSC float32 to signed int32. Reject values rounded in transit."""
+    return -(2**31) <= value < 2**31 and value % (1 << max(0, abs(value).bit_length() - 24)) == 0
+
+
+LEGACY_PATCH_ERROR = "No query available for 'patch'"
+
+
+def legacy_parameter(args: tuple[object, ...]) -> tuple[float, str, str] | None:
+    """Decode the 1.3.0 dispatcher's string-only reply from an exact /param address."""
+    if len(args) != 1 or not isinstance(args[0], str):
+        return None
+    display = args[0].strip()
+    if display in ("yes", "no"):
+        return float(display == "yes"), display, "bool"
+    if re.fullmatch(r"[+-]?[0-9]{1,10}", display):
+        value = int(display)
+        if wire_integer(value):
+            return float(value), display, "discrete"
+    if display.endswith(" (normalized)"):
+        name, sep, number = display.removesuffix(" (normalized)").rpartition(" ")
+        if sep:
+            try:
+                normalized = float(number)
+            except ValueError:
+                return None
+            if math.isfinite(normalized) and 0 <= normalized <= 1:
+                return normalized, name, "float"
+    return None
 
 
 @dataclass
@@ -47,6 +80,10 @@ class QueryResult:
         if self.ok:
             for reply in self.replies:
                 if reply.address == self.address:
+                    if self.address.startswith("/param/") and (
+                        legacy := legacy_parameter(reply.args)
+                    ):
+                        return legacy[:2]
                     return reply.args
         return ()
 
@@ -91,6 +128,10 @@ class SurgeOscClient:
         self._query_lock = threading.Lock()
         self._active: QueryResult | None = None
         self._last_reply = 0.0
+        self._patch_revision = 0
+        self._last_patch: str | None = None
+        self._legacy_protocol: bool | None = None
+        self._next_protocol_probe = 0.0
         self._server: BlockingOSCUDPServer | None = None
         self._thread: threading.Thread | None = None
         self._listen_error: str | None = None
@@ -128,9 +169,23 @@ class SurgeOscClient:
         if peer[0] != self._peer:
             return
         with self._condition:
+            if address == "/patch/load" and args and isinstance(args[0], str) and args[0]:
+                self._patch_revision += 1
+                self._last_patch = args[0]
+                self._condition.notify_all()
             active = self._active
             if active is None or not _matches(active.address, address):
                 return
+            if active.address == "/patch":
+                if address == "/error" and args == (LEGACY_PATCH_ERROR,):
+                    self._legacy_protocol = True
+                elif address == "/patch":
+                    self._legacy_protocol = False
+            elif address.startswith("/param/") and args:
+                if legacy_parameter(args) is not None:
+                    self._legacy_protocol = True
+                elif isinstance(args[0], (float, int)):
+                    self._legacy_protocol = False
             if len(active.replies) == _BULK_LIMIT:
                 active.replies.append(
                     OscReply("/error", ("OSC reply limit exceeded. Retry the query.",))
@@ -139,6 +194,24 @@ class SurgeOscClient:
                 active.replies.append(OscReply(address, args))
             self._last_reply = time.monotonic()
             self._condition.notify()
+
+    def uses_legacy_protocol(self) -> bool:
+        """Probe briefly before version-specific sends when the peer protocol is unknown."""
+        with self._condition:
+            if self._legacy_protocol is not None:
+                return self._legacy_protocol
+            if time.monotonic() < self._next_protocol_probe:
+                return False
+            self._next_protocol_probe = time.monotonic() + 5.0
+        self.query("/patch", timeout=min(self._config.osc_timeout, _BULK_QUIET_SECONDS))
+        return self._legacy_protocol is True
+
+    def patch_notification(self, after: int = -1, timeout: float = 0.0) -> tuple[int, str | None]:
+        """Read or wait for a new legacy patch-loaded notification from the configured peer."""
+        with self._condition:
+            if self._patch_revision <= after:
+                self._condition.wait_for(lambda: self._patch_revision > after, timeout)
+            return self._patch_revision, self._last_patch
 
     def close(self) -> None:
         with self._query_lock:

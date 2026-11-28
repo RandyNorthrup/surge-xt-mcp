@@ -43,11 +43,15 @@ Tests + gates green in this session, docs match behavior, CHANGELOG updated, no 
 
 ## Release review after M2
 
-The M2 ledger below records the first release candidate at commit `59afcac`; its input hashes describe that historical checkout. RC2 corrects legacy-protocol diagnostics and OSC query deadlines. Its release review compares the published package, the local wheel, and the upstream OSC surface. Hosted CI builds the source distribution and tests its installed wheel on each configured platform. [Release review](docs/verification/ship-review.md)
+The historical M2 checkpoint is preserved at commit `59afcac`. The current ledger extends the instrument workflows. RC2 corrects legacy-protocol diagnostics and OSC query deadlines. Its release review compares the published package, the local wheel, and the upstream OSC surface. Hosted CI builds the source distribution and tests its installed wheel on each configured platform. [Release review](docs/verification/ship-review.md)
 
 ## M2 acceptance and verification
 
 The M2 checkout targeted 0.2.0rc1. The installed Windows library contains 637 factory patches and 2,371 third-party patches. Verification covers standalone discovery, a disposable official CLI synth, native audio and both MCP transports. See [readiness](docs/verification/readiness.md) and [verification results](docs/verification/results.md).
+
+## Complete instrument controls
+
+Extend the canonical tools with every documented 1.3.4 OSC command family. Test held-note independence, timed expression, category changes, deformation modes, route inspection and relative tuning loads on an isolated synth. Maintain a command-family map with verification results. [Instrument controls](docs/verification/instrument-controls.md)
 
 ```quality-ledger
 {
@@ -55,7 +59,7 @@ The M2 checkout targeted 0.2.0rc1. The installed Windows library contains 637 fa
   "work": {
     "id": "M2",
     "title": "Production synth workflows",
-    "scope_revision": 3,
+    "scope_revision": 5,
     "brief": "PROJECT_BRIEF.md",
     "brief_reason": null,
     "rules": [
@@ -80,7 +84,7 @@ The M2 checkout targeted 0.2.0rc1. The installed Windows library contains 637 fa
   "requirements": [
     {
       "id": "REQ-M2",
-      "statement": "Support reliable discovery, editing, performance, and persistence on the standard OSC engine alongside offline tools.",
+      "statement": "Support reliable discovery, editing, performance, and persistence on the standard OSC engine alongside offline tools. Cover the full documented instrument control surface.",
       "priority": "critical",
       "acceptance": [
         "AC-M2"
@@ -94,7 +98,7 @@ The M2 checkout targeted 0.2.0rc1. The installed Windows library contains 637 fa
       "requirement": "REQ-M2",
       "given": "An MCP session, the installed synth or a controlled UDP peer, and a writable patch destination",
       "when": "Users inspect or edit synth state, audition, and save or reload a patch",
-      "then": "Tools provide observed state or explicit delivery limits, reject invalid input and expose actionable failures.",
+      "then": "Tools provide observed state or explicit delivery limits, reject invalid input and expose actionable failures. Users can perform polyphonic note expression, select categories and tuning folders, set supported deform modes and inspect an individual modulation route. Background scores can be monitored and stopped independently. Captured raw options can be restored, and concert tuning can be restored after custom mappings.",
       "checks": [
         "behavior",
         "red"
@@ -128,13 +132,16 @@ The M2 checkout targeted 0.2.0rc1. The installed Windows library contains 637 fa
         {"path": "tests/test_mcp_workflows.py", "action": "create"},
         {"path": "src/surge_xt_mcp/__init__.py", "action": "modify"},
         {"path": "pyproject.toml", "action": "modify"},
-        {"path": "uv.lock", "action": "modify"}
+        {"path": "uv.lock", "action": "modify"},
+        {"path": "src/surge_xt_mcp/performance.py", "action": "create"},
+        {"path": "tests/test_performance_controls.py", "action": "create"},
+        {"path": "src/surge_xt_mcp/tunings/12-tone-equal.scl", "action": "create"},
+        {"path": "src/surge_xt_mcp/tunings/concert-a440.kbm", "action": "create"},
+        {"path": "tests/native-macos.sh", "action": "create"},
+        {"path": "docs/verification/ship-review.md", "action": "modify"}
       ],
-      "status": "verified",
-      "evidence": [
-        "TEST-M2-TUNING",
-        "DRILL-M2-TUNING"
-      ],
+      "status": "implemented",
+      "evidence": [],
       "blocker": null,
       "superseded_by": null
     }
@@ -332,7 +339,7 @@ The M2 checkout targeted 0.2.0rc1. The installed Windows library contains 637 fa
         "AC-M2"
       ],
       "kind": "readiness",
-      "status": "pass",
+      "status": "stale",
       "command": [],
       "method": "Checked the runtime dependency floor, configured HTTP bind and advertised authority, and repeated the stdio/HTTP client tests.",
       "environment": {
@@ -356,7 +363,7 @@ The M2 checkout targeted 0.2.0rc1. The installed Windows library contains 637 fa
       ],
       "scope_sha256": "87be41acbae34908acf9d85e69246dc15360c0d3b23705d04ccc3a25d9deb327",
       "red": null,
-      "reason": null
+      "reason": "The instrument functionality scope changed. Run the expanded workflow and tests."
     },
     {
       "id": "TEST-M2-FINAL",
@@ -486,7 +493,7 @@ The M2 checkout targeted 0.2.0rc1. The installed Windows library contains 637 fa
         "AC-M2"
       ],
       "kind": "behavior",
-      "status": "pass",
+      "status": "stale",
       "command": [
         "uv",
         "run",
@@ -531,7 +538,7 @@ The M2 checkout targeted 0.2.0rc1. The installed Windows library contains 637 fa
       ],
       "scope_sha256": "87be41acbae34908acf9d85e69246dc15360c0d3b23705d04ccc3a25d9deb327",
       "red": null,
-      "reason": null
+      "reason": "The instrument functionality scope changed. Run the expanded workflow and tests."
     },
     {
       "id": "DRILL-M2-TUNING",
@@ -539,7 +546,7 @@ The M2 checkout targeted 0.2.0rc1. The installed Windows library contains 637 fa
         "AC-M2"
       ],
       "kind": "red",
-      "status": "pass",
+      "status": "stale",
       "command": [
         "uv",
         "run",
@@ -600,50 +607,73 @@ The M2 checkout targeted 0.2.0rc1. The installed Windows library contains 637 fa
           {"path": "src/surge_xt_mcp/server.py", "sha256": "66d0d3dcda10ec359d9106e302eeaf86b32f808d926cf7d0100c1b2facced8e6"}
         ]
       },
+      "reason": "The instrument functionality scope changed. Run the expanded workflow and tests."
+    },
+    {
+      "id": "REVIEW-INSTRUMENT",
+      "acceptance": [
+        "AC-M2"
+      ],
+      "kind": "readiness",
+      "status": "stale",
+      "command": [],
+      "method": "Compared the canonical modules, OSC dispatch branches, live receipts and control-specific UI semantics with the requested instrument coverage.",
+      "environment": {
+        "platform": "windows",
+        "tools": {
+          "mcp": "1.30.0",
+          "mypy": "2.4.1",
+          "pytest": "9.2.0",
+          "python": "3.12.14",
+          "python-osc": "1.10.3",
+          "ruff": "0.17.6"
+        }
+      },
+      "exit_code": null,
+      "artifact": {"path": "docs/verification/readiness.md", "sha256": "29ee5f3d366b742317a9a68beec4abadc67b055e7b2ff665bc78ad6d75bc4a56"},
+      "inputs": [
+        {"path": "AGENTS.md", "sha256": "bdc6fd02d31f7c204f06791aa63bd6a44ee08c4c4b88f8e472975f2f48bdc711"},
+        {"path": "PROJECT_BRIEF.md", "sha256": "dd98d757a3f68254aac98fe8b6fbba9184b0337ecce074b06fefb7e61f159230"},
+        {"path": "pyproject.toml", "sha256": "cca21747c2c6ed199d3103406903612c9a9c38b9fcc1ab14a3d2a41d90ef4cae"},
+        {"path": "uv.lock", "sha256": "746b55c6ad0d453e0ef7d6496e6f8790758d20cdb586d644e156fb468fec8363"}
+      ],
+      "scope_sha256": "30c0011ebc6e5967ec4f5b2e16599dca4e0f1c8af64206796a9872ead7669625",
+      "red": null,
+      "reason": "Scope now includes dynamic score control, native user-directory saves, raw options and standard tuning. Recheck readiness and behavior."
+    },
+    {
+      "id": "REVIEW-FULL-OSC",
+      "acceptance": [
+        "AC-M2"
+      ],
+      "kind": "readiness",
+      "status": "pass",
+      "command": [],
+      "method": "Reviewed upstream dispatcher coverage, passive notifications, recorded audio, raw option validation, file-backed standard tuning and the independent native synth fixtures.",
+      "environment": {
+        "platform": "windows",
+        "tools": {
+          "mcp": "1.30.0",
+          "mypy": "2.4.1",
+          "pytest": "9.2.0",
+          "python": "3.12.14",
+          "python-osc": "1.10.3",
+          "ruff": "0.17.6"
+        }
+      },
+      "exit_code": null,
+      "artifact": {"path": "docs/verification/readiness.md", "sha256": "666b1085a1ca5b4aab3a1eaa78a344b82c5a9cc8fa589f5a346b1ebd86af4540"},
+      "inputs": [
+        {"path": "AGENTS.md", "sha256": "bdc6fd02d31f7c204f06791aa63bd6a44ee08c4c4b88f8e472975f2f48bdc711"},
+        {"path": "PROJECT_BRIEF.md", "sha256": "162c05966fa277edbd0cef96ba688d81be715c88b6b9689848d73bff62f81d40"},
+        {"path": "pyproject.toml", "sha256": "cca21747c2c6ed199d3103406903612c9a9c38b9fcc1ab14a3d2a41d90ef4cae"},
+        {"path": "uv.lock", "sha256": "746b55c6ad0d453e0ef7d6496e6f8790758d20cdb586d644e156fb468fec8363"}
+      ],
+      "scope_sha256": "e8af2e4f32b3c64dad2775f5428b4fc9fb1aa41dd05df9d71b311b2c0f3ac962",
+      "red": null,
       "reason": null
     }
   ],
-  "checkpoint": {
-    "scope_sha256": "87be41acbae34908acf9d85e69246dc15360c0d3b23705d04ccc3a25d9deb327",
-    "inputs": [
-      {"path": ".env.example", "sha256": "059728c9d3ddca81903e8c2ee5e7fddc4ae55323894f1f3433b4e2e97b1d4cd7"},
-      {"path": ".github/workflows/ci.yml", "sha256": "106208580d4340b6e303fe4bb37c0c99c30c8c4b7ef996bcb358197052992cb6"},
-      {"path": "AGENTS.md", "sha256": "bdc6fd02d31f7c204f06791aa63bd6a44ee08c4c4b88f8e472975f2f48bdc711"},
-      {"path": "CHANGELOG.md", "sha256": "05d7c50fe03722f19f1e96ba2194deb221735bc12fd503332e0e9fe1b66c1ce8"},
-      {"path": "PROJECT_BRIEF.md", "sha256": "aa82c75588525c64d475bac1d60a6461f9db6ceafa4d2673388e1eba19b3dd77"},
-      {"path": "README.md", "sha256": "b8c53c470609a89438f62e676fb9f7adbafc76555466b70dca7252cb23b7e381"},
-      {"path": "docs/OSC.md", "sha256": "8bb0f165b48c53a7223ffe260123521e29fa72a624f30c49c0aaaca139c9316a"},
-      {"path": "pyproject.toml", "sha256": "e579c72fa867d79b1c36fd45829b6807d5549a49eb8121e6648efa2de7cc8b26"},
-      {"path": "src/surge_xt_mcp/__init__.py", "sha256": "a30ed46e1e7b8b01cf1901b1ee2ff4c1b8d727d94dee147fbb1da3a62e797315"},
-      {"path": "src/surge_xt_mcp/catalog.py", "sha256": "f89226b0ba29132aa9c69788b975a37110bdddcaad455a5ad617060239186454"},
-      {"path": "src/surge_xt_mcp/config.py", "sha256": "afb7f4fba9ab5b698c2a956eb814b54373290f15a047d4c16f98bb4d30434217"},
-      {"path": "src/surge_xt_mcp/osc_client.py", "sha256": "4c62a00a5e1e5f5c92278641ec4904557a362aff67f77cec1e3411cab5d6a7a2"},
-      {"path": "src/surge_xt_mcp/patches.py", "sha256": "ddb5bd7c2e911ca7e805fb1fc38cf127a403d2fc41c78a543094833327daabb3"},
-      {"path": "src/surge_xt_mcp/render.py", "sha256": "4dd7d51b223990a071a804484f844642609c02cd58f295103de43ba5e854929c"},
-      {"path": "src/surge_xt_mcp/server.py", "sha256": "66d0d3dcda10ec359d9106e302eeaf86b32f808d926cf7d0100c1b2facced8e6"},
-      {"path": "tests/test_catalog_recipes.py", "sha256": "1af6dd9c7142e771d640034cb4173711c0770426c6a8eee254ec699e0366d288"},
-      {"path": "tests/test_mcp_workflows.py", "sha256": "c1e8665ef35cce1faea0c3aaa3cde4dc93e0696ca903dd5b50ee27728c59ce11"},
-      {"path": "tests/test_osc_and_server.py", "sha256": "5dd458ffa1c35b5ee078553fb88947584bfd4016e80ee17940cf0b15770e84f4"},
-      {"path": "tests/test_patches_config.py", "sha256": "0dff3be123dbc015025b3bfde6a417c3232a1f132499b0cde5f6f7806e2be6d2"},
-      {"path": "uv.lock", "sha256": "ee1861574af1f3054e21c71d4c6357ffd4b8bacbc80fe221a7f5694bfc7b7503"}
-    ],
-    "environment": {
-      "platform": "windows",
-      "tools": {
-        "mcp": "1.30.0",
-        "mypy": "2.4.1",
-        "pytest": "9.2.0",
-        "python": "3.12.14",
-        "python-osc": "1.10.3",
-        "ruff": "0.17.6"
-      }
-    },
-    "verified_tasks": [
-      "TASK-M2"
-    ],
-    "pending_operations": [],
-    "next_action": "Run macOS CI on the release candidate before tagging or publication.",
-    "source_revision": "b4d602f1ca1a028aeb5caac83c0c678660868e3e"
-  }
+  "checkpoint": null
 }
 ```

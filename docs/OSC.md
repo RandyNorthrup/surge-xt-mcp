@@ -4,7 +4,7 @@ Verified against the Surge XT source (`src/surge-xt/osc/OpenSoundControl.cpp`, `
 
 ## Compatibility
 
-The live reference target is Surge XT 1.3.4. Version 1.3.0 rejects the current-patch probe and returns parameter text in a different format. Those differences affect connection diagnosis, parameter reads and verified writes. [Surge XT 1.3.0 dispatcher](https://github.com/surge-synthesizer/surge/blob/release_xt_1.3.0/src/surge-xt/osc/OpenSoundControl.cpp)
+The live reference target is Surge XT 1.3.4. Version 1.3.0 rejects the current-patch probe and returns parameter text in a different format. The server decodes legacy parameter text and can confirm patch loads from fresh notifications. Features that require newer queries report the limitation. [Surge XT 1.3.0 dispatcher](https://github.com/surge-synthesizer/surge/blob/release_xt_1.3.0/src/surge-xt/osc/OpenSoundControl.cpp)
 
 ## Setup
 
@@ -40,6 +40,25 @@ The listener accepts replies from the configured IPv4 synth host. It collects ma
 3. Call `surge_status` (expect `connected: true` and the patch path), `play_chord` with `["C3","Eb3","G3"]` (expect sound), `set_parameter` `filter1_cutoff` to `0.2` (expect the sound to darken), then `get_parameter` (expect a display string such as a Hz value).
 4. Call `stop_notes`. If step 3 times out, run `surge_doctor` and check the two ports match Surge XT's OSC Settings window.
 
-## OSC functions outside the current MCP surface
+## Advanced controls
 
-The 1.3.4 dispatcher also accepts per-note expression with note IDs, next/previous patch-category commands, default Scala and keyboard-mapping folder changes, and parameter-specific deform writes. The server can list patch categories, load individual tuning files and read advertised option states. Channel pitch bend and aftertouch are available. The current tool set has no dedicated calls for those additional operations. A negative wavetable ID can describe an initial or custom state with no library ID to restore.
+| OSC operation | MCP tool and behavior |
+| --- | --- |
+| Explicit note IDs and release velocities on MIDI and frequency notes | `start_note` returns a voice ID. `release_note` targets it. `held_notes` lists locally owned voices. |
+| `/ne/pitch`, `volume`, `pan`, `timbre`, `pressure` | Use `set_note_expression` for individual changes or `play_performance` for timed, overlapping notes. Use `external=true` when targeting an ID from another controller. |
+| `/patch/incr_category`, `/patch/decr_category` | Use `next_patch(category=true)`; `previous=true` reverses direction. Readback checks the patch directory. |
+| `/patch/load_user`, `/patch/save_user` | Set `use_synth_user_folder=true` with a relative name and a shared user library. Native named saves stage a unique FXP and publish the verified file. Absolute paths remain the default. |
+| `/patch/save` without a name | `save_patch(overwrite=true)` sends the native command. Surge chooses its own file from patch metadata. Inspect the user library. |
+| `/tuning/path/scl`, `/tuning/path/kbm` | `set_tuning_folder` selects a directory or sends the native reset token. Verify its effect with a relative tuning load. The protocol has no folder query. |
+| Relative `/tuning/scl` and `/tuning/kbm` | `load_tuning(use_default_folder=true)` checks the returned label. `set_standard_tuning` loads both bundled concert-pitch reference files. |
+| Individual `/q/mod/...` and `/q/mod/mute/...` | `get_modulation` matches source, target and index for both depth and mute. Setting depth to zero clears a route. |
+| Extended parameter options | `set_parameter_option` writes abs, enable, extend, tempo_sync, deform, const_rate, gliss, retrig or curve when advertised by the parameter. Read the base control to confirm each change. |
+| Parameter-specific deform | `get_parameter.deform_modes` lists valid integers for the active oscillator, effect or LFO shape. A null list means the synth advertises an integer without a corresponding menu enumeration. |
+
+Note expression ranges are volume 0–4, pitch −120 to +120 semitones, and pan/timbre/pressure 0–1. A negative wavetable ID means the waveform has no restorable library ID.
+
+The legacy text protocol can report normalized floats, discrete values and FX bypass switches. Patch changes use fresh load notifications. Legacy tuning and modulation depth writes report dispatch when the older synth cannot query the result.
+
+The coverage target is the installed synth's OSC interface. Editor operations such as drawing arbitrary MSEG points have no documented remote address. [Upstream OSC specification](https://github.com/surge-synthesizer/surge/blob/release_xt_1.3.4/resources/surge-shared/oscspecification.html)
+
+Raw extended addresses such as `/param/b/highpass/deform+` work with `get_parameter`, `set_parameter`, `capture_parameters` and `apply_recipe`. The server queries the base parameter to verify the option value.

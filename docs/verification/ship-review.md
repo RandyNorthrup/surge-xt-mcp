@@ -1,5 +1,7 @@
 # 0.2.0 release review
 
+Historical snapshot of commit `3fc2deb`. [Current instrument functionality](instrument-controls.md)
+
 ## Release recommendation
 
 Ready for prerelease feedback on the documented Surge XT 1.3.4 workflows. Hold a blanket stable or full-feature-parity claim. Users working inside a DAW and native synth users on macOS or Linux still need representative live acceptance tests. Per-note expression and the other uncovered OSC controls require an explicit scope decision before advertising full parity.

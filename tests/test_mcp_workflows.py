@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import math
 import os
 import socket
 import subprocess
 import sys
 import time
+import uuid
 import wave
+from collections import deque
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -103,6 +107,7 @@ async def test_protocol_workflows(transport: str, tmp_path: Path) -> None:
         assert (await call(remote, "design_sound", description="dark bass"))["title"] == "Bass"
         assert (await call(remote, "play_note", note="H2"))["ok"] is False
         assert (await remote.read_resource("surge://guide")).contents
+        assert (await remote.read_resource("surge://performance")).contents
         assert (await remote.get_prompt("explain_current_patch")).messages
 
 
@@ -113,24 +118,106 @@ async def test_protocol_workflows(transport: str, tmp_path: Path) -> None:
 async def test_disposable_synth(tmp_path: Path) -> None:
     """This test changes patches and tuning and auditions notes on the selected synth."""
     env = {k: os.environ[k] for k in ("SURGE_OSC_SEND_PORT", "SURGE_OSC_RECV_PORT")}
-    for key in ("PYTHONPATH", "SURGE_DATA_DIR", "SURGE_OSC_HOST", "SURGE_OSC_LISTEN_HOST"):
+    for key in (
+        "PYTHONPATH",
+        "SURGE_DATA_DIR",
+        "SURGE_USER_PATCH_DIR",
+        "SURGE_OSC_HOST",
+        "SURGE_OSC_LISTEN_HOST",
+        "SURGE_PATCH_TIMEOUT",
+    ):
         if key in os.environ:
             env[key] = os.environ[key]
     async with session("stdio", env) as remote:
+        registered = {t.name for t in (await remote.list_tools()).tools}
+        called: set[str] = set()
+
+        async def invoke(tool_name: str, **args: object) -> dict[str, Any]:
+            result = await call(remote, tool_name, **args)
+            called.add(tool_name)
+            return result
 
         async def checked(tool_name: str, **args: object) -> dict[str, Any]:
-            result = await call(remote, tool_name, **args)
+            result = await invoke(tool_name, **args)
             assert result.get("ok"), f"{tool_name} returned {result}"
             return result
 
         assert (await checked("surge_status"))["connected"]
-        assert (await call(remote, "surge_doctor"))["surge_found"]
+        assert (await invoke("list_patches", search="Init Saw", limit=3))["count"] > 0
+        assert (await invoke("list_patch_categories"))["categories"]
+        assert (await invoke("list_parameters", search="cutoff"))["parameters"]
+        assert (await invoke("surge_doctor"))["surge_found"]
         await checked("load_patch", name="Init Saw")
+        home_patch = (await checked("surge_status"))["current_patch"]
+        category = (await checked("next_patch", category=True))["current_patch"]
+        assert Path(home_patch).parent != Path(category).parent
+        previous = (await checked("next_patch", category=True, previous=True))["current_patch"]
+        assert Path(previous).parent != Path(category).parent
+        await checked("load_patch", name="Init Saw")
+        # Every documented /ne kind is sent to an independently identified sounding note.
+        lead = await checked("start_note", note="C4", velocity=80)
+        harmony = await checked("start_note", frequency_hz=329.63, velocity=75)
+        assert lead["note_id"] != harmony["note_id"]
+        for key, val in (
+            ("pan", 0.8),
+            ("volume", 0.6),
+            ("pitch", -5.0),
+            ("pressure", 0.5),
+            ("timbre", 0.25),
+        ):
+            moved = await checked(
+                "set_note_expression", note_id=lead["note_id"], parameter=key, value=val
+            )
+            assert moved["delivery"] == "sent" and not moved["verified"]
+        await checked("release_note", note_id=lead["note_id"], velocity=42)
+        assert [v["note_id"] for v in (await checked("held_notes"))["voices"]] == [
+            harmony["note_id"]
+        ]
+        await checked("release_note", note_id=harmony["note_id"])
+        phrase = await checked(
+            "play_performance",
+            bpm=180,
+            notes=[
+                {
+                    "note": "F#3",
+                    "duration": 0.5,
+                    "expression": [{"at": 0.25, "parameter": "pitch", "value": 2}],
+                },
+                {"note": "A3", "at": 0.25, "duration": 0.5},
+                {"frequency_hz": 277.18, "at": 0.5, "duration": 0.5},
+            ],
+        )
+        assert phrase["events_processed"] == 7 and not (await checked("held_notes"))["voices"]
+        run = await checked(
+            "play_performance", background=True, notes=[{"note": "C4", "duration": 32}]
+        )
+        assert run["delivery"] == "scheduled"
+        assert (await checked("performance_status", performance_id=run["performance_id"]))[
+            "state"
+        ] == "playing"
+        assert (await checked("stop_performance", performance_id=run["performance_id"]))[
+            "state"
+        ] == "stopped"
+        lfo = "/param/a/vlfo/1/deform"
+        await checked("set_parameter", parameter="/param/a/vlfo/1/type", value=0)
+        assert "2" in (await checked("get_parameter", parameter=lfo))["deform_modes"]
+        opt = lfo + "/deform+"
+        option_snapshot = await checked("capture_parameters", parameters=[opt])
+        assert (await checked("set_parameter", parameter=opt, value=1))["observed"] == 1
+        assert (await checked("get_parameter", parameter=opt))["value"] == 1
+        await checked("apply_recipe", steps=option_snapshot["steps"])
+        assert (await checked("set_parameter_option", parameter=lfo, option="deform", value=2))[
+            "observed"
+        ] == 2
+        assert not (await invoke("set_parameter_option", parameter=lfo, option="deform", value=3))[
+            "ok"
+        ]
+
         catalog = await checked("discover_parameters", include_disabled=True, limit=1)
         assert catalog["observed"] > 500
         effects = await checked("list_effects")
         assert len(effects["slots"]) == 16
-        recipe = await call(remote, "design_sound", description="dark punchy reese bass")
+        recipe = await invoke("design_sound", description="dark punchy reese bass")
         await checked("apply_recipe", steps=recipe["steps"])
         capture = await checked("capture_parameters", parameters=["filter1_cutoff", "macro_1"])
         await checked("set_filter", cutoff=0.75, resonance=0.2)
@@ -145,7 +232,10 @@ async def test_disposable_synth(tmp_path: Path) -> None:
             r["target"] == "/param/a/filter/1/cutoff"
             for r in (await checked("list_modulations"))["routes"]
         )
+        route_state = await checked("get_modulation", **routes)
+        assert route_state["depth"] == pytest.approx(0.3, abs=0.0001) and not route_state["muted"]
         await checked("set_modulation", **routes, depth=1.0, mute=True)
+        assert (await checked("get_modulation", **routes))["muted"]
         await checked("set_modulation", **routes, depth=0.0, mute=True)
         await checked("set_parameter", parameter="osc_type", value=2)
         wt = await checked("get_wavetable")
@@ -168,18 +258,48 @@ async def test_disposable_synth(tmp_path: Path) -> None:
         await checked("load_tuning", path=mappings["tunings"][0]["path"])
         scale = tmp_path / "MCP test.scl"
         scale.write_text("! test scale\nTest\n2\n700.0\n2/1\n", encoding="ascii")
+        for kind, file in (("scl", scale), ("kbm", Path(mappings["tunings"][0]["path"]))):
+            custom = tmp_path / ("custom scale." + kind)
+            custom.write_bytes(file.read_bytes())
+            changed = await checked("set_tuning_folder", kind=kind, path=str(tmp_path))
+            assert changed["delivery"] == "sent" and not changed["verified"]
+            try:
+                listing = await checked("list_tunings", kind=kind, directory=str(tmp_path))
+                assert any(item["path"] == str(custom) for item in listing["tunings"])
+                assert (await checked("load_tuning", path=custom.name, use_default_folder=True))[
+                    "verified"
+                ]
+            finally:
+                await checked("set_tuning_folder", kind=kind, reset=True)
+            factory_folder = "SCL" if kind == "scl" else "KBM Concert Pitch"
+            factory_root = Path(mappings["tunings"][0]["path"]).parent.parent / factory_folder
+            pick = next(factory_root.rglob("*." + kind))
+            assert (
+                await checked(
+                    "load_tuning", path=str(pick.relative_to(factory_root)), use_default_folder=True
+                )
+            )["verified"]
         await checked("load_tuning", path=str(scale))
         assert "MCP test" in (await checked("get_tuning"))["scale"]
+        assert (await checked("set_standard_tuning"))["concert_a_hz"] == 440
         target = tmp_path / "MCP bass.fxp"
         await checked("save_patch", name=str(target), user=False)
         assert target.read_bytes().startswith(b"CcnK")
-        assert not (await call(remote, "save_patch", name=str(target), user=False))["ok"]
+        assert not (await invoke("save_patch", name=str(target), user=False))["ok"]
         await checked("save_patch", name=str(target), user=False, overwrite=True)
+        if "SURGE_USER_PATCH_DIR" in env:
+            # Run native-folder writes only against the explicitly disposable test library.
+            relative = f"MCP verification/{uuid.uuid4().hex}.fxp"
+            native = await checked("save_patch", name=relative, use_synth_user_folder=True)
+            shared = Path(env["SURGE_USER_PATCH_DIR"]) / relative
+            assert Path(native["path"]) == shared and shared.read_bytes()[:4] == b"CcnK"
+            await checked("load_patch", path=relative, use_synth_user_folder=True)
+            assert not (await invoke("save_patch", name=relative, use_synth_user_folder=True))["ok"]
         await checked("next_patch")
         await checked("random_patch")
         await checked("load_patch", path=str(target))
         assert (await checked("get_parameter", parameter="osc_type"))["value"] == 2
-        bad = await call(remote, "set_parameter", parameter="/param/missing_control", value=0.5)
+        bad = await invoke("set_parameter", parameter="/param/missing_control", value=0.5)
         assert not bad["ok"] and "missing_control" in bad["error"]
         if os.environ.get("SURGE_TEST_RENDER") == "1":
             output = tmp_path / "preview.wav"
@@ -198,6 +318,28 @@ async def test_disposable_synth(tmp_path: Path) -> None:
                     wav.getframerate(),
                     wav.getnframes(),
                 ) == (2, 2, 44100, 11025)
+
+        if "SURGE_USER_PATCH_DIR" in env:
+            await checked("load_patch", name="Init Saw")
+            root = Path(env["SURGE_USER_PATCH_DIR"])
+            before = {f: f.stat().st_mtime_ns for f in root.rglob("*.fxp")}
+            assert (await checked("save_patch", overwrite=True))["delivery"] == "sent"
+            deadline = time.monotonic() + 15
+            while True:
+                changed = [f for f in root.rglob("*.fxp") if f.stat().st_mtime_ns != before.get(f)]
+                if any(f.read_bytes()[:4] == b"CcnK" for f in changed):
+                    break
+                assert time.monotonic() < deadline, "No file appeared for the metadata-named save"
+                await asyncio.sleep(0.05)
+        if "render_preview" not in called:
+            result = await invoke(
+                "render_preview",
+                notes=["C4"],
+                seconds=0.25,
+                output_path=str(tmp_path / "optional.wav"),
+            )
+            assert result.get("ok") or result.get("reason")
+        assert called == registered, (registered - called, called - registered)
 
 
 def test_cli_doctor_failure_is_json() -> None:
@@ -223,3 +365,205 @@ def test_cli_doctor_failure_is_json() -> None:
     assert proc.returncode == 1
     state = json.loads(proc.stdout)
     assert state["osc"]["connected"] is False and state["osc"]["hint"]
+
+
+@pytest.mark.skipif(
+    os.environ.get("SURGE_TEST_DISPOSABLE") != "1" or not os.environ.get("SURGE_TEST_JACK_PORTS"),
+    reason="Requires an isolated live synth with its two JACK output ports selected",
+)
+async def test_note_expression_audio() -> None:
+    """Measure this synth's digital output, including routed per-note pressure and timbre."""
+    import jack
+    import numpy as np
+
+    left, right = os.environ["SURGE_TEST_JACK_PORTS"].split(",")
+    env = {
+        key: os.environ[key]
+        for key in ("SURGE_OSC_SEND_PORT", "SURGE_OSC_RECV_PORT", "SURGE_DATA_DIR")
+    }
+    meter = jack.Client("surge_mcp_meter")
+    try:
+        ports = [meter.inports.register(name) for name in ("left", "right")]
+        blocks: deque[Any] = deque(maxlen=math.ceil(0.22 * meter.samplerate / meter.blocksize))
+
+        @meter.set_process_callback
+        def capture(frames: int) -> None:
+            blocks.append(np.stack([p.get_array() for p in ports], axis=1))
+
+        meter.activate()
+        for source, port in zip((left, right), ports, strict=True):
+            meter.connect(source, port)
+
+        async def measure() -> dict[str, float]:
+            blocks.clear()
+            await asyncio.sleep(0.42)
+            captured = list(blocks)
+            assert len(captured) == blocks.maxlen
+            data = np.concatenate(captured)
+            means = np.sqrt(np.mean(data**2, axis=0))
+            chan = data[:, np.argmax(means)]
+            spectrum = abs(np.fft.rfft(chan * np.hanning(len(chan)), 65536))
+            return {
+                "left": float(means[0]),
+                "right": float(means[1]),
+                "hz": float((20 + np.argmax(spectrum[20:])) * meter.samplerate / 65536),
+            }
+
+        async with session("stdio", env) as remote:
+
+            async def checked(tool_name: str, **args: object) -> dict[str, Any]:
+                result = await call(remote, tool_name, **args)
+                assert result.get("ok"), f"{tool_name} returned {result}"
+                return result
+
+            await checked("stop_notes", immediate=True)
+            await checked("load_patch", name="Init Sine")
+            assert (await checked("set_standard_tuning"))["concert_a_hz"] == 440
+            await checked("set_envelope", attack=0.0, sustain=1.0, release=0.0)
+            voice = (await checked("start_note", note="A4", velocity=95))["note_id"]
+            baseline = await measure()
+            await checked("set_note_expression", note_id=voice, parameter="pitch", value=12)
+            octave = await measure()
+            await checked("set_note_expression", note_id=voice, parameter="pan", value=0)
+            panned_left = await measure()
+            await checked("set_note_expression", note_id=voice, parameter="pan", value=1)
+            panned_right = await measure()
+            await checked("set_note_expression", note_id=voice, parameter="volume", value=0)
+            muted = await measure()
+            await checked("release_note", note_id=voice, velocity=62)
+            assert abs(baseline["hz"] - 440) < 3 and abs(octave["hz"] - 880) < 5
+            assert (
+                panned_left["left"] > 2 * panned_left["right"]
+                and panned_right["right"] > 2 * panned_right["left"]
+            )
+            assert max(muted["left"], muted["right"]) < baseline["left"] * 0.05
+            routed = {}
+            for parameter, source in (("pressure", "pat"), ("timbre", "timbre")):
+                await checked("set_modulation", source=source, target="osc_pitch", depth=0.35)
+                note = (await checked("start_note", note="A4", velocity=95))["note_id"]
+                await checked("set_note_expression", note_id=note, parameter=parameter, value=1)
+                routed[parameter] = await measure()
+                await checked("release_note", note_id=note)
+                await checked("set_modulation", source=source, target="osc_pitch", depth=0)
+                assert routed[parameter]["hz"] > baseline["hz"] * 1.05, routed
+            note = (await checked("start_note", frequency_hz=432, velocity=95))["note_id"]
+            microtonal = await measure()
+            await checked("release_note", note_id=note)
+            released = await measure()
+            assert (
+                abs(microtonal["hz"] - 432) < 3 and max(released["left"], released["right"]) < 0.001
+            )
+            print(
+                "OSC audio observations",
+                json.dumps(
+                    {
+                        "baseline": baseline,
+                        "octave": octave,
+                        "left_pan": panned_left,
+                        "right_pan": panned_right,
+                        "muted": muted,
+                        "routed": routed,
+                        "microtonal": microtonal,
+                        "released": released,
+                    },
+                    sort_keys=True,
+                ),
+            )
+    finally:
+        meter.close()
+
+
+@pytest.mark.skipif(
+    os.environ.get("SURGE_TEST_DISPOSABLE") != "1" or os.environ.get("SURGE_TEST_SURFACE") != "1",
+    reason="Requires an explicit live OSC surface sweep on a disposable synth",
+)
+async def test_instrument_control_surface() -> None:
+    """Read the catalog and exercise each deform family on a disposable patch."""
+    env = {k: os.environ[k] for k in ("SURGE_OSC_SEND_PORT", "SURGE_OSC_RECV_PORT")}
+    if "SURGE_DATA_DIR" in os.environ:
+        env["SURGE_DATA_DIR"] = os.environ["SURGE_DATA_DIR"]
+    async with session("stdio", env) as remote:
+
+        async def checked(tool_name: str, **args: object) -> dict[str, Any]:
+            r = await call(remote, tool_name, **args)
+            assert r.get("ok"), (tool_name, args, r)
+            return r
+
+        await checked("load_patch", name="Init Saw")
+        rows = {}
+        offset = 0
+        while True:
+            page = await checked(
+                "discover_parameters", offset=offset, limit=500, include_disabled=True
+            )
+            for row in page["parameters"]:
+                assert row["address"] not in rows
+                rows[row["address"]] = row["value"]
+            if page["next_offset"] is None:
+                break
+            offset = page["next_offset"]
+        assert len(rows) >= 774
+        for address, expected in rows.items():
+            current = await checked("get_parameter", parameter=address)
+            assert current["address"] == address and abs(current["value"] - expected) <= 0.001, (
+                address
+            )
+        count = 0
+
+        async def deform(address: str, value: int) -> None:
+            nonlocal count
+            r = await checked("get_parameter", parameter=address)
+            assert "deform" in r["options"]
+            choices = r["deform_modes"]
+            assert choices is None or str(value) in choices
+            assert (
+                await checked(
+                    "set_parameter_option", parameter=address, option="deform", value=value
+                )
+            )["observed"] == value
+            count += 1
+
+        for scene in ("a", "b"):
+            for suffix, v in (
+                ("highpass", 3),
+                ("mixer/noise/color", 1),
+                ("aeg/release", 1),
+                ("mixer/rm1x2/volume", 6),
+                ("mixer/rm2x3/volume", 12),
+                ("filter/feedback", 1),
+            ):
+                await deform(f"/param/{scene}/{suffix}", v)
+        for i, v in enumerate((2, 2, 0, 2, 0, 1, 2, 1, 0, 2)):
+            await checked("set_parameter", parameter="/param/b/slfo/2/type", value=i)
+            await deform("/param/b/slfo/2/deform", v)
+        for alg, number, v in (
+            (1, 2, 1),
+            (5, 7, 1),
+            (6, 7, 1),
+            (8, 3, 3074),
+            (9, 2, 20),
+            (9, 7, 128),
+            (11, 3, 1),
+        ):
+            await checked("set_parameter", parameter="osc_type", scene="b", osc=2, value=alg)
+            await deform(f"/param/b/osc/2/param{number}", v)
+        for alg, number, v in (("Delay", 3, 3), ("Tape", 1, 3), ("Bonsai", 2, 1)):
+            await checked("set_effect", chain="global", slot=2, effect_type=alg)
+            await deform(f"/param/fx/global/2/param{number}", v)
+        for parameter, option, value in (
+            ("/param/a/portamento", "gliss", 1),
+            ("/param/a/portamento", "retrig", 1),
+            ("/param/a/portamento", "const_rate", 1),
+            ("/param/a/portamento", "curve", -1),
+            ("/param/a/vlfo/1/rate", "tempo_sync", 1),
+            ("/param/a/highpass", "enable", 1),
+            ("/param/a/osc/1/param6", "abs", 1),
+            ("/param/a/filter/1/cutoff", "extend", 1),
+        ):
+            assert (
+                await checked(
+                    "set_parameter_option", parameter=parameter, option=option, value=value
+                )
+            )["observed"] == value
+        await checked("load_patch", name="Init Saw")
+        print(f"OSC surface: {len(rows)} reads, {count} deform writes, 9 option families")

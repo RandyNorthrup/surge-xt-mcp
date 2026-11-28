@@ -11,6 +11,8 @@ the ``SURGE_PATCH_DIRS`` environment variable (OS path-list separator).
 from __future__ import annotations
 
 import os
+import re
+import shutil
 import sys
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -32,9 +34,29 @@ class PatchInfo:
     load_path: str  # path without .fxp, as Surge XT OSC expects
 
 
+def _linux_user_patches(home: Path) -> Path:
+    config = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config") / "user-dirs.dirs"
+    try:
+        settings = config.read_text(encoding="utf8")
+    except (OSError, UnicodeError):
+        settings = ""
+    match = re.search(r'^\s*XDG_DOCUMENTS_DIR\s*=\s*"([^"\n]+)"', settings, re.MULTILINE)
+    if match:
+        value = match[1]
+        if value.startswith("$HOME/") or value == "$HOME":
+            value = str(home) + value[5:]
+        if Path(value).is_absolute():
+            return Path(value) / "Surge XT" / "Patches"
+    hidden = home / ".Surge XT"
+    if hidden.is_dir() or not (home / "Documents").is_dir():
+        return hidden / "Patches"
+    return home / "Documents" / "Surge XT" / "Patches"
+
+
 def default_patch_roots() -> list[PatchRoot]:
     roots: list[PatchRoot] = []
     home = Path.home()
+    default_user = home / "Documents" / "Surge XT" / "Patches"
     if sys.platform == "win32":
         program_data = Path(os.environ.get("PROGRAMDATA", "C:\\ProgramData"))
         data = program_data / "Surge XT"
@@ -43,6 +65,7 @@ def default_patch_roots() -> list[PatchRoot]:
         local = home / "Library/Application Support/Surge XT"
         data = local if (local / "patches_factory").is_dir() else shared
     else:
+        default_user = _linux_user_patches(home)
         xdg = Path(os.environ.get("XDG_DATA_HOME", home / ".local" / "share"))
         data_dirs = [
             xdg,
@@ -58,11 +81,7 @@ def default_patch_roots() -> list[PatchRoot]:
             xdg / "surge-xt",
         )
     data = Path(os.environ.get("SURGE_DATA_DIR") or data).expanduser().resolve()
-    user_dir = (
-        Path(os.environ.get("SURGE_USER_PATCH_DIR") or home / "Documents" / "Surge XT" / "Patches")
-        .expanduser()
-        .resolve()
-    )
+    user_dir = Path(os.environ.get("SURGE_USER_PATCH_DIR") or default_user).expanduser().resolve()
     roots.extend(
         (
             PatchRoot(data / "patches_factory", "factory"),
@@ -201,3 +220,35 @@ def saved_file_state(path: Path) -> tuple[int, int, int] | None:
     ):
         return None
     return stat.st_mtime_ns, stat.st_size, stat.st_ino
+
+
+def user_patch_argument(target: Path) -> str:
+    """1.3.4 appends this string to its user root, so supply the separating slash."""
+    root = user_patches_dir()
+    if root is None:
+        raise ValueError("Configure the shared Surge XT user patch directory.")
+    relative = target.resolve().relative_to(root.resolve())
+    return "/" + relative.with_suffix("").as_posix()
+
+
+def publish_patch(staged: Path, target: Path, overwrite: bool) -> None:
+    """Publish an already verified FXP, preserving an existing file on exclusive saves."""
+    if overwrite:
+        staged.replace(target)
+        return
+    try:
+        target.hardlink_to(staged)
+    except FileExistsError:
+        raise
+    except OSError:
+        # Some removable and network filesystems do not support hard links.
+        with staged.open("rb") as src, target.open("xb") as dest:
+            owned = os.fstat(dest.fileno())
+            try:
+                shutil.copyfileobj(src, dest)
+                dest.flush()
+            except OSError:
+                dest.close()
+                if target.exists() and os.path.samestat(owned, target.stat()):
+                    target.unlink()
+                raise

@@ -6,6 +6,10 @@ All notable changes to this project are documented here. Format follows
 
 ## [Unreleased]
 
+- Added independent held voices, all five per-note expressions, release velocity and beat-based polyphonic playback. Cancellation and patch changes release the affected voices.
+- Added category navigation, native user-folder and metadata-named patch saves, individual modulation-route queries, default tuning folder selection/reset, relative tuning loads and concert-pitch restoration.
+- Added verified active-algorithm deform controls, legacy OSC text parameter decoding and patch notifications, XDG user-library discovery and a separate timeout for patch I/O.
+
 - The second 0.2.0 release candidate reports the 1.3.0 legacy-protocol response with upgrade guidance, includes queue time in OSC query deadlines and corrects the package summary. The verified live target is Surge XT 1.3.4.
 
 - Added live parameter discovery, restorable parameter captures, extended switches, effect selection by name/ID and bypass, modulation inspection and verified routing, wavetable selection, Scala library browsing and tuning loads with bounded readback retries.

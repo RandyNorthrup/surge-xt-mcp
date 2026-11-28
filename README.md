@@ -15,7 +15,7 @@
 
 Surge XT MCP is a professional [Model Context Protocol](https://modelcontextprotocol.io/) server that gives AI assistants (Claude, Cursor, and any MCP client) deep, live control of [Surge XT](https://surge-synthesizer.github.io/), the free open-source hybrid synthesizer. It speaks Surge XT's native Open Sound Control (OSC) protocol, so every move happens in your running synth — in the standalone app or inside your DAW — with float precision, full parameter readback in real units (Hz, seconds, percent), patch browsing across the installed factory and third-party libraries, and an inspectable sound-design recipe engine.
 
-> **Current checkout** includes 38 tools. Live control was verified against the standard Surge XT 1.3.4 installer. WAV rendering requires compatible `surgepy` bindings and NumPy. The published beta has a smaller tool set. [Release review](docs/verification/ship-review.md)
+> This checkout has 48 tools. Live control uses Surge XT's OSC interface. WAV rendering uses the optional `surgepy` bindings and NumPy. [Instrument controls and test evidence](docs/verification/instrument-controls.md)
 
 ## Highlights
 
@@ -35,7 +35,7 @@ Install [Surge XT 1.3.4](https://surge-synthesizer.github.io/), open it (standal
 - **OSC In** on port `53280`
 - **OSC Out** to `127.0.0.1` on port `53281`
 
-Surge XT 1.3.0 uses an earlier OSC protocol. It lacks current-patch queries and typed parameter replies. Use 1.3.4 for live control.
+Surge XT 1.3.4 provides the full live control surface. The server also understands older text parameter replies and patch-load notifications. On legacy OSC it reports which operations were sent and which values the synth confirmed.
 
 Keep Surge XT open while using live tools. Full diagnosis is built in: ask your assistant to run `surge_doctor`.
 
@@ -74,19 +74,46 @@ uv run surge-xt-mcp --doctor --osc-send-port 48000 --osc-recv-port 48001
 | Browse offline and load, step, randomize or save | `list_patch_categories`, `list_patches`, `load_patch`, `next_patch`, `random_patch`, `save_patch` |
 | Find controls and inspect their values | `list_parameters` (curated, offline), `discover_parameters` (live, searchable, paginated), `get_parameter` |
 | Edit controls and capture values for A/B comparison | `set_parameter`, `set_parameter_option`, `capture_parameters`, `set_filter`, `set_envelope`, `set_macro` |
-| Inspect and edit effects and modulation | `list_effects`, `set_effect`, `list_modulations`, `set_modulation` |
+| Inspect and edit effects and modulation | `list_effects`, `set_effect`, `list_modulations`, `get_modulation`, `set_modulation` |
 | Select oscillator wavetables | `get_wavetable`, `set_wavetable`, `cycle_wavetable` |
-| Browse scales, load tunings and read the active mapping | `list_tunings`, `load_tuning`, `get_tuning` |
+| Browse scales, load tunings and select or reset tuning folders | `list_tunings`, `load_tuning`, `get_tuning`, `set_tuning_folder`, `set_standard_tuning` |
 | Design and apply a sound | `design_sound`, `apply_recipe` |
 | Audition notes and chords, including microtonal pitches | `play_note`, `play_chord`, `play_melody`, `play_frequency`, `stop_notes` |
 | Perform with MIDI controllers, bend and pressure | `send_midi_cc`, `pitch_bend`, `send_aftertouch` |
+| Hold, shape and release individual voices | `start_note`, `set_note_expression`, `held_notes`, `release_note` |
+| Play, monitor and stop a polyphonic score | `play_performance`, `performance_status`, `stop_performance` |
 | Render a stereo WAV from a saved patch | `render_preview` |
 
 For example, ask your client to capture filter cutoff and macro 1, add a Spring Reverb to scene A slot 1, then search `discover_parameters` with prefix `/param/fx/a/1/` for the effect's controls. To restore the captured controls, pass the returned steps to `apply_recipe`. Save the full patch to capture effects, routes and settings together. Saving over an existing FXP requires `overwrite=true`.
 
 Float controls use normalized values from 0 to 1. Integer controls take raw indices and switches take 0 or 1. Readback includes the value and display text reported by Surge. Performance tools report `delivery: "sent"` because OSC provides no audio receipt. `stop_notes` can interrupt an active MCP audition. For an immediate sound cutoff use `immediate=true`.
 
-Prompts include `design_a_sound` and `explain_current_patch`. Resources include `surge://guide` and `surge://parameters`.
+Prompts include `design_a_sound` and `explain_current_patch`. Resources include `surge://guide`, `surge://parameters` and `surge://performance`.
+
+### Expressive performance
+
+Start two notes of the same pitch with `start_note`. Each result includes its own `note_id`. Pass one ID to `set_note_expression` to bend that voice, change its pan or volume, or vary timbre or pressure. Route timbre or polyphonic aftertouch to a destination in the patch to hear those two sources. `release_note` accepts release velocity.
+
+Pass these arguments to `play_performance` to hear two overlapping voices. Times are in beats. Expression times are relative to the start of their note.
+
+```json
+{
+  "bpm": 100,
+  "notes": [
+    {"note": "F#3", "duration": 2, "velocity": 94,
+     "expression": [{"at": 1, "parameter": "pitch", "value": 2}]},
+    {"at": 0.5, "note": "A3", "duration": 1.5, "release_velocity": 48}
+  ]
+}
+```
+
+For a longer score, use `background=true`. The tool returns a performance ID immediately. `performance_status` reports progress and the final outcome. `stop_performance` releases only the voices from that score, so individually held notes can continue.
+
+Use `next_patch(category=true)` to move between categories. Set `use_synth_user_folder=true` to load or save relative to a shared user patch library. A named save verifies a complete FXP. With the name omitted, `save_patch(overwrite=true)` uses the synth's own naming and reports dispatch.
+
+When a parameter supports deform, `get_parameter` returns mode numbers and labels for its active algorithm. Apply one with `set_parameter_option(option="deform")`. JSON object keys are strings. Pass the selected mode as an integer.
+
+`set_tuning_folder` selects the default directory for Scala scales or keyboard mappings. Browse it with `list_tunings(directory=...)` and load a relative file using `load_tuning(use_default_folder=true)`. Use `reset=true` to restore a factory **folder**. Call `set_standard_tuning` to restore concert A at 440 Hz and twelve equal semitones. Surge requires standard tuning for absolute-frequency notes.
 
 ## Configuration
 
@@ -97,6 +124,7 @@ Prompts include `design_a_sound` and `explain_current_patch`. Resources include 
 | `SURGE_OSC_SEND_PORT` | `53280` | Surge XT OSC In port |
 | `SURGE_OSC_RECV_PORT` | `53281` | Surge XT OSC Out port (replies) |
 | `SURGE_OSC_TIMEOUT` | `2.0` | Query timeout in seconds |
+| `SURGE_PATCH_TIMEOUT` | `15.0` | Seconds allowed for patch I/O and library refresh, up to 30 |
 | `SURGE_DATA_DIR` / `SURGE_USER_PATCH_DIR` | Platform defaults | Factory data root and user Patches directory for portable or redirected installs |
 | `SURGE_PATCH_DIRS` | — | Extra patch folders (path-list separated) |
 | `MCP_TRANSPORT` | `stdio` | `stdio` or `http` (Streamable HTTP) |

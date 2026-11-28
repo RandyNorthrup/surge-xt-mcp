@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import tempfile
 import threading
 import time
 from collections.abc import Callable
@@ -22,9 +23,15 @@ from typing import ParamSpec
 from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 
-from surge_xt_mcp import catalog, patches, recipes, render
+from surge_xt_mcp import catalog, patches, performance, recipes, render
 from surge_xt_mcp.config import ServerConfig
-from surge_xt_mcp.osc_client import QueryResult, SurgeOscClient
+from surge_xt_mcp.osc_client import (
+    LEGACY_PATCH_ERROR,
+    QueryResult,
+    SurgeOscClient,
+    legacy_parameter,
+    wire_integer,
+)
 
 INSTRUCTIONS = """You control Surge XT, a free open-source hybrid synthesizer, over OSC.
 
@@ -128,13 +135,19 @@ def _osc_error_hint() -> str:
 @tool
 def surge_status() -> dict[str, object]:
     """Report server config, OSC reachability, current patch, and render availability."""
-    result = client().ping()
-    connected = result.ok and result.first_string() is not None
+    synth = client()
+    result = synth.ping()
+    patch = result.first_string() if result.ok else None
+    connected = patch is not None
+    protocol = "typed" if connected else "unknown"
     hint = None if connected else result.error_text or _osc_error_hint()
-    if result.error_text == "No query available for 'patch'":
+    if result.error_text == LEGACY_PATCH_ERROR:
+        protocol = "legacy_text"
+        probe = synth.query("/param/macro/1")
+        connected = probe.first_float() is not None
         hint = (
-            "The synth replied but lacks the required patch readback. "
-            "Use Surge XT 1.3.4 for the verified live workflow. Offline tools are available."
+            "The synth replied using legacy OSC. Note controls and parameter text readback are "
+            "available. Surge XT 1.3.4 adds current-patch queries and modulation inspection."
         )
     return {
         "ok": connected,
@@ -144,7 +157,11 @@ def surge_status() -> dict[str, object]:
         "osc_send_port": _config.osc_send_port,
         "osc_recv_port": _config.osc_recv_port,
         "listen_error": client().listen_error,
-        "current_patch": result.first_string() if connected else None,
+        "current_patch": patch,
+        "osc_protocol": protocol,
+        "last_observed_patch": synth.patch_notification()[1]
+        if protocol == "legacy_text" and connected
+        else None,
         "hint": hint,
         "render": render.render_status(),
         "transport": _config.transport,
@@ -202,36 +219,68 @@ def list_patches(
     }
 
 
-def _patch_readback(expected: Path | None, previous: str | None = None) -> dict[str, object]:
-    deadline = time.monotonic() + _VERIFY_DEADLINE_S
-    while True:
-        result = client().query("/patch", timeout=_VERIFY_QUERY_TIMEOUT_S)
-        observed = result.first_string()
-        if (
-            observed
-            and observed != "<unknown patch>"
-            and (
-                (expected is None and observed != previous)
-                or (expected is not None and Path(observed) in (expected, expected.with_suffix("")))
+def _patch_readback(
+    expected: Path | None, previous: str | None = None, *, category: bool = False, revision: int = 0
+) -> dict[str, object]:
+    deadline = time.monotonic() + _config.patch_timeout
+    synth = client()
+    legacy = False
+    observed = None
+    error = None
+    while (remaining := deadline - time.monotonic()) > 0:
+        if not legacy:
+            reply = synth.query("/patch", timeout=min(remaining, _VERIFY_QUERY_TIMEOUT_S))
+            error = reply.error_text
+            legacy = error == LEGACY_PATCH_ERROR
+            if error and not legacy:
+                break
+            observed = reply.first_string()
+        if legacy:
+            error = None
+            sequence, path = synth.patch_notification(
+                revision, max(0.0, deadline - time.monotonic())
             )
-        ):
-            return {"ok": True, "verified": True, "loaded": True, "current_patch": observed}
-        if result.error_text or time.monotonic() >= deadline:
-            return {
-                "ok": False,
-                "loaded": False,
-                "verified": False,
-                "current_patch": observed,
-                "error": result.error_text or "Patch change unconfirmed. Check surge_status.",
-            }
-        time.sleep(0.05)
+            if sequence <= revision:
+                break
+            revision, observed = sequence, path
+        if observed and observed != "<unknown patch>":
+            current = Path(observed)
+            if expected is not None:
+                matched = current in (expected, expected.with_suffix(""))
+            else:
+                matched = observed != previous and (
+                    not category or previous is None or current.parent != Path(previous).parent
+                )
+            if matched:
+                return {
+                    "ok": True,
+                    "verified": True,
+                    "loaded": True,
+                    "current_patch": observed,
+                    "confirmation": "patch load notification" if legacy else "current patch query",
+                }
+        if not legacy:
+            time.sleep(0.05)
+    return {
+        "ok": False,
+        "loaded": False,
+        "verified": False,
+        "current_patch": observed,
+        "error": error or "Patch change unconfirmed. Check surge_status.",
+    }
 
 
 @tool
 @edit
-def load_patch(name: str = "", path: str = "", user: bool = False) -> dict[str, object]:
+def load_patch(
+    name: str = "", path: str = "", user: bool = False, use_synth_user_folder: bool = False
+) -> dict[str, object]:
     """Load by library name or file path and verify the reported patch path."""
     details: dict[str, object] = {}
+    if use_synth_user_folder:
+        if not path.strip() or Path(path).anchor:
+            return {"ok": False, "loaded": False, "error": "Supply a relative user-library path."}
+        user = True
     if path.strip():
         try:
             target = patches.patch_path(path, user and not Path(path).is_absolute())
@@ -249,60 +298,134 @@ def load_patch(name: str = "", path: str = "", user: bool = False) -> dict[str, 
         details.update(name=found.name, source=found.source, category=found.category)
     if _config.osc_host in ("localhost", "127.0.0.1") and not target.is_file():
         return {"ok": False, "loaded": False, "error": f"Patch file does not exist: {target}"}
-    client().send("/patch/load", str(target.with_suffix("")))
+    via = "load_user" if use_synth_user_folder and not client().uses_legacy_protocol() else "load"
+    argument = (
+        patches.user_patch_argument(target) if via == "load_user" else str(target.with_suffix(""))
+    )
     return {
         **details,
-        "via": "load",
+        "via": via,
         "patch": str(target),
         "path": str(target),
-        **_patch_readback(target),
+        **_change_patch(f"/patch/{via}", argument, expected=target),
     }
+
+
+def _write_patch(target: Path, native_user: bool) -> bool:
+    before = patches.saved_file_state(target)
+    if native_user and not client().uses_legacy_protocol():
+        client().send("/patch/save_user", patches.user_patch_argument(target))
+    else:
+        client().send("/patch/save", str(target.with_suffix("")))
+    deadline = time.monotonic() + _config.patch_timeout
+    while time.monotonic() < deadline:
+        after = patches.saved_file_state(target)
+        if after is not None and before != after:
+            return True
+        time.sleep(0.05)
+    return False
 
 
 @tool
 @edit
-def save_patch(name: str, user: bool = True, overwrite: bool = False) -> dict[str, object]:
-    """Save to a fresh FXP. Use overwrite=True to replace an existing destination."""
+def save_patch(
+    name: str | None = None,
+    user: bool = True,
+    overwrite: bool = False,
+    use_synth_user_folder: bool = False,
+) -> dict[str, object]:
+    """Save a named FXP. Native user-folder mode uses a shared library. Omitting the name with
+    overwrite=True asks Surge to save under the patch's own metadata and category."""
+    if name is None:
+        if not user or not overwrite:
+            return {
+                "ok": False,
+                "saved": False,
+                "error": "Provide a name or set overwrite=True to use the patch metadata.",
+            }
+        synth = client()
+        reply = synth.ping()
+        if not reply.first_string() and reply.error_text != LEGACY_PATCH_ERROR:
+            return {"ok": False, "saved": False, "error": _osc_error_hint()}
+        synth.send("/patch/save")
+        return {
+            "ok": True,
+            "delivery": "sent",
+            "saved": None,
+            "verified": False,
+            "tip": "Surge chooses the file from its patch metadata. Check the user library.",
+        }
     try:
+        if use_synth_user_folder and (not user or Path(name).anchor):
+            raise ValueError("Use a relative name with user=True for the synth user library.")
         target = patches.patch_path(name, user)
         if target.exists() and not overwrite:
             raise ValueError("Patch already exists. Choose another name or set overwrite=True.")
         if not target.parent.is_dir():
-            if user:
-                target.parent.mkdir(parents=True, exist_ok=True)
-            else:
+            if not user:
                 raise ValueError("Choose an existing output directory.")
-        before = patches.saved_file_state(target)
-        client().send("/patch/save", str(target.with_suffix("")))
-        deadline = time.monotonic() + _VERIFY_DEADLINE_S
-        while time.monotonic() < deadline:
-            after = patches.saved_file_state(target)
-            if after is not None and before != after:
-                return {
-                    "ok": True,
-                    "saved": True,
-                    "verified": True,
-                    "name": target.stem,
-                    "path": str(target),
-                }
-            time.sleep(0.05)
+            target.parent.mkdir(parents=True, exist_ok=True)
+        if use_synth_user_folder:
+            # An incorrect shared-root mapping must never overwrite a patch in another directory.
+            with tempfile.TemporaryDirectory(prefix=".surge-save-", dir=target.parent) as folder:
+                staged = Path(folder) / target.name
+                saved = _write_patch(staged, True)
+                if saved:
+                    patches.publish_patch(staged, target, overwrite)
+        else:
+            saved = _write_patch(target, False)
     except (ValueError, OSError) as exc:
         return {"ok": False, "saved": False, "verified": False, "error": str(exc)}
+    if saved:
+        return {
+            "ok": True,
+            "saved": True,
+            "verified": True,
+            "name": target.stem,
+            "path": str(target),
+        }
     return {
         "ok": False,
         "saved": False,
         "verified": False,
         "path": str(target),
-        "error": "No fresh, complete FXP appeared. Check OSC settings and destination permissions.",
+        "error": "No fresh FXP appeared. Check OSC, the shared directory and SURGE_PATCH_TIMEOUT.",
     }
 
 
-def _browse_patch(address: str) -> dict[str, object]:
-    previous = client().ping().first_string()
-    if previous is None:
+def _change_patch(
+    command: str,
+    *args: str,
+    expected: Path | None = None,
+    previous: str | None = None,
+    category: bool = False,
+) -> dict[str, object]:
+    global _changing_patch
+    synth = client()
+    with _playback_lock:
+        _changing_patch = True
+        if _playback is not None:
+            _playback.set()
+    try:
+        with _playback_lock:
+            _voices.release_owned(synth.send, list(_voices.held.values()))
+        revision, _ = synth.patch_notification()
+        synth.send(command, *args)
+        return _patch_readback(expected, previous, category=category, revision=revision)
+    finally:
+        with _playback_lock:
+            _changing_patch = False
+
+
+def _browse_patch(address: str, *, category: bool = False) -> dict[str, object]:
+    synth = client()
+    probe = synth.ping()
+    previous = probe.first_string()
+    if probe.error_text == LEGACY_PATCH_ERROR:
+        _, previous = synth.patch_notification()
+    elif previous is None:
         return {"ok": False, "loaded": False, "error": _osc_error_hint()}
-    client().send(address)
-    return _patch_readback(None, previous)
+    return _change_patch(address, previous=previous, category=category)
 
 
 @tool
@@ -314,9 +437,10 @@ def random_patch() -> dict[str, object]:
 
 @tool
 @edit
-def next_patch(previous: bool = False) -> dict[str, object]:
-    """Step to the next or previous patch and verify the change."""
-    return _browse_patch("/patch/decr" if previous else "/patch/incr")
+def next_patch(previous: bool = False, category: bool = False) -> dict[str, object]:
+    """Step one patch, or one category with category=True. Verify Surge's reported path."""
+    step = "decr" if previous else "incr"
+    return _browse_patch(f"/patch/{step}{'_category' if category else ''}", category=category)
 
 
 @tool
@@ -480,44 +604,50 @@ def set_effect(
     return {"ok": True, "changes": changes}
 
 
+def _deform_choices(address: str) -> dict[int, str] | None:
+    parent = catalog.deform_type_address(address)
+    algorithm = None
+    if parent:
+        value = client().query(parent).first_float()
+        if value is None or not value.is_integer():
+            raise ValueError(f"Could not read active algorithm at {parent}. Retry get_parameter.")
+        algorithm = int(value)
+    return catalog.deform_modes(address, algorithm)
+
+
 @tool
 @edit
 def set_parameter_option(
     parameter: str, option: str, value: int, scene: str = "a", osc: int = 1
 ) -> dict[str, object]:
-    """Set a switch advertised in get_parameter.options, or a portamento curve (-1, 0, 1)."""
+    """Set an advertised option, including deform. get_parameter lists active deform choices."""
     address = catalog.resolve_address(parameter, scene=scene, osc=osc)
     if address is None:
         return {"ok": False, "error": "Select a known parameter or a raw /param address."}
-    allowed = (-1, 0, 1) if option == "curve" else (0, 1)
-    if value not in allowed or option == "deform":
-        return {"ok": False, "error": "Choose a supported switch (0/1) or curve (-1/0/1)."}
-    before = client().query(address)
-    if not before.ok or option not in _options(before):
-        return {
-            "ok": False,
-            "error": before.error_text or "Option unavailable. Check get_parameter.options.",
-        }
-    client().send(f"{address}/{option}+", float(value))
-    deadline = time.monotonic() + _VERIFY_DEADLINE_S
-    while True:
-        current = client().query(address, timeout=_VERIFY_QUERY_TIMEOUT_S)
-        observed = _options(current).get(option)
-        if current.ok and observed == value:
-            return {
-                "ok": True,
-                "verified": True,
-                "address": address,
-                "option": option,
-                "observed": observed,
-            }
-        if current.error_text or time.monotonic() >= deadline:
-            return {
-                "ok": False,
-                "verified": False,
-                "observed": observed,
-                "error": current.error_text or "Option change unconfirmed. Check get_parameter.",
-            }
+    if option not in catalog.PARAMETER_OPTIONS or catalog.option_parts(address):
+        return {"ok": False, "error": "Choose an option advertised on the base parameter."}
+    result = set_parameter(f"{address}/{option}+", value)
+    return {**result, "address": address, "option": option}
+
+
+def _option_error(address: str, option: str, value: float) -> str | None:
+    if option == "deform":
+        valid = float(value).is_integer() and wire_integer(int(value))
+    else:
+        valid = value in ((-1, 0, 1) if option == "curve" else (0, 1))
+    if not valid:
+        return "Use 0/1, curve -1/0/1, or an exact OSC float32 integer for deform."
+    probe = client().query(address)
+    if not probe.ok or option not in _options(probe):
+        return probe.error_text or "Option unavailable. Check get_parameter.options."
+    if option == "deform":
+        try:
+            choices = _deform_choices(address)
+        except ValueError as exc:
+            return str(exc)
+        if choices is not None and value not in choices:
+            return "Choose one of the active deform modes: " + ", ".join(str(k) for k in choices)
+    return None
 
 
 def _coerce_value(kind: str, minimum: float, maximum: float, value: float) -> float | None:
@@ -527,7 +657,7 @@ def _coerce_value(kind: str, minimum: float, maximum: float, value: float) -> fl
     if kind == "bool":
         return float(value) if value in (0.0, 1.0) else None
     if kind == "int":
-        if float(value).is_integer() and minimum <= value <= maximum:
+        if float(value).is_integer() and minimum <= value <= maximum and wire_integer(int(value)):
             return float(int(value))
         return None
     return None
@@ -560,6 +690,7 @@ def _verify(
     deadline = time.monotonic() + _VERIFY_DEADLINE_S
     if batch_deadline is not None:
         deadline = min(deadline, batch_deadline)
+    parts = catalog.option_parts(address)
     tolerance = _MACRO_TOLERANCE if address.startswith("/param/macro/") else _FLOAT_TOLERANCE
     observed: float | None = None
     display: str | None = None
@@ -567,11 +698,14 @@ def _verify(
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             return False, observed, display
-        result = client().query(address, timeout=min(remaining, _VERIFY_QUERY_TIMEOUT_S))
-        value = result.first_float()
+        result = client().query(
+            parts[0] if parts else address, timeout=min(remaining, _VERIFY_QUERY_TIMEOUT_S)
+        )
+        value = _options(result).get(parts[1]) if parts and result.ok else result.first_float()
         if value is not None:
             observed = value
-            display = result.first_string() or display
+            if not parts:
+                display = result.first_string() or display
             matched = abs(value - expected) <= tolerance if kind == "float" else value == expected
             if matched:
                 return True, observed, display
@@ -587,28 +721,71 @@ def get_parameter(parameter: str, scene: str = "a", osc: int = 1) -> dict[str, o
     address = catalog.resolve_address(parameter, scene=scene, osc=osc)
     if address is None:
         return {"ok": False, "error": f"Unknown parameter {parameter!r}. See list_parameters."}
+    if parts := catalog.option_parts(address):
+        result = client().query(parts[0])
+        value = _options(result).get(parts[1])
+        if not result.ok or value is None:
+            return {
+                "ok": False,
+                "address": address,
+                "error": result.error_text or "Option unavailable. Query the base parameter.",
+            }
+        return {
+            "ok": True,
+            "address": address,
+            "value": value,
+            "display": None,
+            "doc": {"kind": "int" if parts[1] in ("deform", "curve") else "bool"},
+            "options": {},
+        }
     result = client().query(address)
     if result.first_float() is None:
         return {"ok": False, "address": address, "error": result.error_text or _osc_error_hint()}
     display = result.first_string()
     info = _doc_info(result) or {}
+    options = _options(result)
+    extra: dict[str, object] = {}
+    if "deform" in options:
+        try:
+            extra["deform_modes"] = _deform_choices(address)
+        except ValueError as exc:
+            extra["deform_modes"] = None
+            extra["deform_hint"] = str(exc)
+    if not info:
+        for reply in result.replies:
+            if reply.address == address and (legacy := legacy_parameter(reply.args)):
+                info = {"kind": legacy[2], "source": "legacy parameter text"}
+                break
     return {
         "ok": True,
         "address": address,
         "value": result.first_float(),
         "display": display,
         "doc": info,
-        "options": _options(result),
+        "options": options,
+        **extra,
     }
 
 
 def _wire_bounds(address: str) -> tuple[str, float, float] | str:
+    if address.startswith("/param/fx/") and address.endswith("/deactivate"):
+        return "bool", 0.0, 1.0
     spec = catalog.spec_for_address(address)
     # Generic oscillator controls change type/function with oscillator algorithm.
     if spec is not None and not address.rsplit("/", 1)[1].startswith("param"):
         return spec.kind, spec.minimum, spec.maximum
     probe = client().query(address)
     doc = _doc_info(probe)
+    if probe.ok and doc is None:
+        for reply in probe.replies:
+            if reply.address == address and (legacy := legacy_parameter(reply.args)):
+                if legacy[2] in ("bool", "float"):
+                    return legacy[2], 0.0, 1.0
+                # Discrete text replies omit bounds. Use a curated range when known.
+                bounds = ("int", float(-(2**31)), float(2**31 - 1))
+                if spec is not None and spec.kind in ("bool", "int"):
+                    bounds = (spec.kind, spec.minimum, spec.maximum)
+                return bounds
     if not probe.ok or doc is None:
         return probe.error_text or f"No parameter metadata for {address}. Use discover_parameters."
     return str(doc["kind"]), float(str(doc["min"])), float(str(doc["max"]))
@@ -625,13 +802,10 @@ def set_parameter(
     address = catalog.resolve_address(parameter, scene=scene, osc=osc)
     if address is None:
         return {"ok": False, "error": f"Unknown parameter {parameter!r}. See list_parameters."}
-    bounds = _wire_bounds(address)
-    if isinstance(bounds, str):
-        return {"ok": False, "address": address, "error": bounds}
-    kind, minimum, maximum = bounds
-    wire = _coerce_value(kind, minimum, maximum, value)
-    if wire is None:
-        return {"ok": False, "error": _kind_error(address, kind, minimum, maximum)}
+    prepared = _prepare_move(address, value)
+    if isinstance(prepared, str):
+        return {"ok": False, "address": address, "error": prepared}
+    _, wire, kind = prepared
     client().send(address, wire)
     verified, observed, display = _verify(address, wire, kind)
     if not verified:
@@ -690,6 +864,15 @@ def _recipe_move(step: dict[str, object]) -> tuple[str, float, str] | str:
         value = float(raw)
     except (ValueError, OverflowError):
         return f"Bad value for {address}."
+    return _prepare_move(address, value)
+
+
+def _prepare_move(address: str, value: float) -> tuple[str, float, str] | str:
+    if parts := catalog.option_parts(address):
+        error = _option_error(parts[0], parts[1], value)
+        if error:
+            return error
+        return address, float(value), "int" if parts[1] in ("deform", "curve") else "bool"
     bounds = _wire_bounds(address)
     if isinstance(bounds, str):
         return bounds
@@ -859,49 +1042,100 @@ _PER_SCENE_SOURCES = (
 )
 
 
+def _mod_addresses(source: str, target: str, scene: str, osc: int, index: int) -> tuple[str, str]:
+    source = source.strip().lower()
+    if source not in MOD_SOURCES:
+        raise ValueError(f"Unknown modulation source. Choose from {', '.join(MOD_SOURCES)}.")
+    address = catalog.resolve_address(target, scene=scene, osc=osc)
+    if not address or index < 0:
+        raise ValueError(
+            "Choose a known target, scene a/b, oscillator 1-3 and a nonnegative index."
+        )
+    scene_part = f"{scene.lower()}/" if source in _PER_SCENE_SOURCES else ""
+    return f"{scene_part}{source}{f'/{index}' if index else ''}", address
+
+
+def _read_route(route: str, address: str) -> tuple[float | None, str | None]:
+    # Surge 1.3.4 also reads the depth argument on queries.
+    result = client().query(route, timeout=_VERIFY_QUERY_TIMEOUT_S, args=(address, 0.0))
+    observed = next(
+        (
+            float(r.args[1])
+            for r in result.replies
+            if r.address == route
+            and len(r.args) >= 2
+            and r.args[0] == address
+            and isinstance(r.args[1], (int, float))
+        ),
+        None,
+    )
+    return (observed if result.ok else None), result.error_text
+
+
+@tool
+def get_modulation(
+    source: str, target: str, scene: str = "a", index: int = 0, osc: int = 1
+) -> dict[str, object]:
+    """Query one modulation source/target pair for depth and mute, including indexed sources."""
+    try:
+        suffix, address = _mod_addresses(source, target, scene, osc, index)
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
+    depth, error = _read_route(f"/mod/{suffix}", address)
+    if depth is None:
+        return {"ok": False, "error": error or _osc_error_hint()}
+    mute, error = _read_route(f"/mod/mute/{suffix}", address)
+    if mute is None:
+        return {"ok": False, "error": error or _osc_error_hint()}
+    return {"ok": True, "source": suffix, "target": address, "depth": depth, "muted": bool(mute)}
+
+
 @tool
 @edit
 def set_modulation(
-    source: str, target: str, depth: float, scene: str = "a", index: int = 0, mute: bool = False
+    source: str,
+    target: str,
+    depth: float,
+    scene: str = "a",
+    index: int = 0,
+    mute: bool = False,
+    osc: int = 1,
 ) -> dict[str, object]:
-    """Route a modulation source (vlfo_1, slfo_2, aeg, feg, vel, keytrk, at,
-    pb, mw, macro_1-8, timbre, breath, ...) onto a parameter with depth
-    -1.0 to 1.0. target accepts friendly keys or raw /param/... addresses.
-    mute=True mutes the routing instead."""
-    clean_source = source.strip().lower()
-    if clean_source not in MOD_SOURCES:
+    """Set route depth (-1 to 1), remove with zero, or use mute=True with 1/0 to mute/unmute."""
+    try:
+        suffix, address = _mod_addresses(source, target, scene, osc, index)
+        if not -1.0 <= depth <= 1.0:
+            raise ValueError("Use depth -1 to 1.")
+        if mute and depth not in (0, 1):
+            raise ValueError("Muted routes take depth 1 to mute or 0 to unmute.")
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
+    route = f"/mod/{'mute/' if mute else ''}{suffix}"
+    _, probe_error = _read_route(route, address)
+    if probe_error == "No query available for 'mod'":
+        if mute:
+            return {"ok": False, "error": "This OSC protocol has no modulation mute command."}
+        client().send(route, address, float(depth))
         return {
-            "ok": False,
-            "error": f"Unknown source {source!r}. Known: {', '.join(MOD_SOURCES)}.",
+            "ok": True,
+            "delivery": "sent",
+            "verified": False,
+            "address": route,
+            "target": address,
+            "depth": depth,
+            "tip": "Inspect the routing in Surge XT. Legacy OSC has no modulation readback.",
         }
-    address = catalog.resolve_address(target, scene=scene)
-    if address is None:
-        return {"ok": False, "error": f"Unknown target {target!r}."}
-    if not -1.0 <= depth <= 1.0 or index < 0:
-        return {"ok": False, "error": "Use depth -1 to 1 and a nonnegative index."}
-    scene_part = f"{scene.lower()}/" if clean_source in _PER_SCENE_SOURCES else ""
-    index_part = f"/{index}" if index else ""
-    route = f"/mod/{'mute/' if mute else ''}{scene_part}{clean_source}{index_part}"
-    # In mute mode depth is the requested mute switch; zero unmutes.
-    if mute and depth not in (0, 1):
-        return {"ok": False, "error": "Muted routes take depth 1 to mute or 0 to unmute."}
+    if probe_error:
+        return {"ok": False, "error": probe_error}
     client().send(route, address, float(depth))
+    return _confirm_route(route, address, depth)
+
+
+def _confirm_route(route: str, address: str, depth: float) -> dict[str, object]:
     deadline = time.monotonic() + _VERIFY_DEADLINE_S
     while True:
-        # 1.3.4 reads the second argument even when querying a route.
-        result = client().query(route, timeout=_VERIFY_QUERY_TIMEOUT_S, args=(address, 0.0))
-        observed = next(
-            (
-                float(r.args[1])
-                for r in result.replies
-                if r.address == route
-                and len(r.args) >= 2
-                and r.args[0] == address
-                and isinstance(r.args[1], (float, int))
-            ),
-            None,
-        )
-        if result.ok and observed is not None and abs(observed - depth) <= 0.0001:
+        observed, error = _read_route(route, address)
+        if observed is not None and abs(observed - depth) <= _FLOAT_TOLERANCE:
             return {
                 "ok": True,
                 "verified": True,
@@ -910,12 +1144,12 @@ def set_modulation(
                 "depth": depth,
                 "observed": observed,
             }
-        if result.error_text or time.monotonic() >= deadline:
+        if error or time.monotonic() >= deadline:
             return {
                 "ok": False,
                 "verified": False,
                 "observed": observed,
-                "error": result.error_text or "Route unconfirmed. Check list_modulations.",
+                "error": error or "Route unconfirmed. Check list_modulations.",
             }
 
 
@@ -946,6 +1180,7 @@ def list_modulations() -> dict[str, object]:
     return {
         "ok": True,
         "routes": [routes[k] for k in sorted(routes)],
+        "available_sources": MOD_SOURCES,
         "count": len(routes),
         "note": "Lists routes observed over UDP. An empty patch sends no route packets.",
     }
@@ -1026,23 +1261,27 @@ def set_wavetable(wavetable_id: int, scene: str = "a", osc: int = 1) -> dict[str
 
 @tool
 def list_tunings(
-    search: str = "", kind: str = "", limit: int = 50, offset: int = 0
+    search: str = "", kind: str = "", limit: int = 50, offset: int = 0, directory: str = ""
 ) -> dict[str, object]:
-    """Browse installed Scala scales and keyboard mappings offline, then use load_tuning."""
+    """Browse Scala scales and mappings in the factory or specified local directory."""
     if kind not in ("", "scl", "kbm") or not 1 <= limit <= 500 or offset < 0:
         return {
             "ok": False,
             "error": "Select scl/kbm or both (empty), limit 1-500 and a nonnegative offset.",
         }
-    root = next(
-        r.path.parent / "tuning_library"
-        for r in patches.default_patch_roots()
-        if r.source == "factory"
+    root = (
+        Path(directory).expanduser().resolve()
+        if directory
+        else next(
+            r.path.parent / "tuning_library"
+            for r in patches.default_patch_roots()
+            if r.source == "factory"
+        )
     )
     if not root.is_dir():
         return {
             "ok": False,
-            "error": "Tuning library missing. Set SURGE_DATA_DIR to the Surge XT data folder.",
+            "error": f"Missing tuning directory {root}. Check directory or SURGE_DATA_DIR.",
         }
     entries = []
     for path in sorted(root.rglob("*")):
@@ -1076,20 +1315,76 @@ def get_tuning() -> dict[str, object]:
 
 @tool
 @edit
-def load_tuning(path: str) -> dict[str, object]:
+def set_tuning_folder(kind: str, path: str = "", reset: bool = False) -> dict[str, object]:
+    """Select Surge's persistent default scl or kbm directory, or reset it to factory defaults."""
+    if kind not in ("scl", "kbm") or bool(path.strip()) == reset:
+        return {
+            "ok": False,
+            "error": "Choose scl or kbm and supply either a directory or reset=true.",
+        }
+    folder = Path(path).expanduser().resolve() if not reset else None
+    if folder is not None and not folder.is_dir():
+        return {"ok": False, "error": "Choose an existing directory visible to Surge XT."}
+    address = f"/tuning/path/{kind}"
+    synth = client()
+    probe = synth.query(f"/tuning/{kind}")
+    if probe.first_string() is None and probe.error_text != "No query available for 'tuning'":
+        return {"ok": False, "error": probe.error_text or _osc_error_hint()}
+    synth.send(address, str(folder) if folder is not None else "_reset")
+    return {
+        "ok": True,
+        "delivery": "sent",
+        "verified": False,
+        "kind": kind,
+        "directory": str(folder) if folder is not None else None,
+        "reset": reset,
+        "tip": "Use load_tuning with use_default_folder=true to check the resolved label.",
+    }
+
+
+@tool
+@edit
+def load_tuning(path: str, use_default_folder: bool = False) -> dict[str, object]:
     """Load a local .scl scale or .kbm keyboard mapping and read the active label."""
-    target = Path(path).expanduser().resolve()
+    target = Path(path.strip()).expanduser()
+    if use_default_folder:
+        if target.anchor or ".." in target.parts:
+            return {
+                "ok": False,
+                "error": "Use a relative tuning file name inside the default folder.",
+            }
+    else:
+        target = target.resolve()
     kind = target.suffix.lower().lstrip(".")
-    if kind not in ("scl", "kbm") or not target.is_file():
+    if kind not in ("scl", "kbm") or (not use_default_folder and not target.is_file()):
         return {"ok": False, "error": "Select an existing .scl or .kbm file visible to Surge XT."}
     address = "/tuning/" + kind
     synth = client()
     before = synth.query(address)
+    if before.error_text == "No query available for 'tuning'":
+        synth.send(address, str(target.with_suffix("")))
+        return {
+            "ok": True,
+            "delivery": "sent",
+            "verified": False,
+            "path": str(target),
+            "observed": None,
+            "tip": "Legacy OSC cannot query tuning labels. Check Surge XT's Tuning menu.",
+        }
     if before.first_string() is None:
         return {"ok": False, "verified": False, "error": before.error_text or _osc_error_hint()}
     synth.send(address, str(target.with_suffix("")))
+    return _confirm_tuning(synth, address, target, use_default_folder, before.first_string())
+
+
+def _confirm_tuning(
+    synth: SurgeOscClient,
+    address: str,
+    target: Path,
+    use_default_folder: bool,
+    observed: str | None,
+) -> dict[str, object]:
     deadline = time.monotonic() + _VERIFY_DEADLINE_S
-    observed = before.first_string()
     while (remaining := deadline - time.monotonic()) > 0:
         result = synth.query(address, timeout=min(remaining, _VERIFY_QUERY_TIMEOUT_S))
         if result.error_text:
@@ -1097,11 +1392,16 @@ def load_tuning(path: str) -> dict[str, object]:
         if label := result.first_string():
             observed = label
             reported = Path(label)
-            if (
-                reported == target.with_suffix("")
-                if reported.is_absolute()
-                else reported.name.casefold() == target.stem.casefold()
-            ):
+            if use_default_folder:
+                suffix = target.with_suffix("")
+                matched = Path(*reported.parts[-len(suffix.parts) :]) == suffix
+            else:
+                matched = (
+                    reported == target.with_suffix("")
+                    if reported.is_absolute()
+                    else reported.name.casefold() == target.stem.casefold()
+                )
+            if matched:
                 return {"ok": True, "verified": True, "path": str(target), "observed": label}
         time.sleep(0.05)
     return {
@@ -1113,12 +1413,41 @@ def load_tuning(path: str) -> dict[str, object]:
     }
 
 
+@tool
+@edit
+def set_standard_tuning() -> dict[str, object]:
+    """Load 12-tone equal temperament and concert A=440 Hz. Verify scale and mapping separately."""
+    directory = Path(__file__).with_name("tunings")
+    files = (directory / "12-tone-equal.scl", directory / "concert-a440.kbm")
+    if not all(path.is_file() for path in files):
+        return {"ok": False, "error": "Standard tuning files missing. Reinstall the MCP package."}
+    applied: list[object] = []
+    verified = True
+    for path in files:
+        result = load_tuning(str(path))
+        if not result["ok"]:
+            return {"ok": False, "verified": False, "applied": applied, "error": result["error"]}
+        applied.append(result["observed"] or path.stem)
+        verified = verified and bool(result.get("verified"))
+    return {
+        "ok": True,
+        "verified": verified,
+        "scale": applied[0],
+        "mapping": applied[1],
+        "concert_a_hz": 440,
+        "tip": None if verified else "Scale and mapping sent. Check Surge XT's Tuning menu.",
+    }
+
+
 def _midi(note: str) -> int:
     return recipes.note_name_to_midi(note)
 
 
+_voices = performance.Voices()
 _playback_lock = threading.Lock()
 _playback: threading.Event | None = None
+_changing_patch = False
+_last_performance: performance.PlaybackRun | None = None
 _MAX_AUDITION_SECONDS = 30.0
 _MAX_CHORD_NOTES = 32
 _MAX_MELODY_NOTES = 256
@@ -1141,30 +1470,227 @@ def _audition(
     synth = client()
     stopped = _cancelled.get() or threading.Event()
     with _playback_lock:
-        if _playback is not None:
+        if _changing_patch or _playback is not None:
             return {
                 "ok": False,
-                "error": "An audition is running. Use stop_notes or wait for completion.",
+                "error": "Playback or a patch change is in progress. Use stop_notes or wait.",
             }
         _playback = stopped
     try:
         for group in groups:
-            held = []
+            held: list[performance.Voice] = []
             try:
                 with _playback_lock:
                     if stopped.is_set():
                         break
                     for pitch in group:
-                        synth.send(address, pitch, float(velocity))
-                        held.append(pitch)
+                        held.append(
+                            _voices.start(synth.send, address, pitch, velocity, implicit=True)
+                        )
                 stopped.wait(seconds)
             finally:
-                for pitch in held:
-                    synth.send(address + "/rel", pitch, 0.0)
+                with _playback_lock:
+                    _voices.release_owned(synth.send, held)
         return {**_SENT, "stopped": stopped.is_set()}
     finally:
         with _playback_lock:
             _playback = None
+
+
+@tool
+def start_note(
+    note: str | int | None = None,
+    frequency_hz: float | None = None,
+    velocity: int = 100,
+    note_id: int | None = None,
+) -> dict[str, object]:
+    """Hold a MIDI note or frequency until release_note. Returns its independent voice ID."""
+    try:
+        address, pitch = performance.pitch_spec(note, frequency_hz)
+        if note_id is not None:
+            performance.check_id(note_id)
+        if not 1 <= velocity <= 127:
+            raise ValueError("Use velocity 1-127.")
+        with _playback_lock:
+            cancelled = _cancelled.get()
+            if cancelled is not None and cancelled.is_set():
+                return {"ok": False, "error": "Note start cancelled."}
+            if _changing_patch:
+                raise ValueError("Wait for the patch change before starting a note.")
+            voice = _voices.start(client().send, address, pitch, velocity, note_id)
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
+    return {**_SENT, "note_id": voice.id, "address": address, "pitch": pitch, "velocity": velocity}
+
+
+@tool
+def set_note_expression(
+    note_id: int, parameter: str, value: float, external: bool = False
+) -> dict[str, object]:
+    """Change one voice: volume 0-4, pitch in semitones -120..120, pan/timbre/pressure 0-1.
+    Use external=True for a voice started by another OSC controller."""
+    try:
+        if note_id != 0:
+            performance.check_id(note_id)
+        performance.check_expression(parameter, value)
+        with _playback_lock:
+            if note_id not in _voices.held and not external:
+                raise ValueError("Unknown held note ID. Use start_note or specify external=True.")
+            client().send(f"/ne/{parameter}", float(note_id), float(value))
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
+    return {**_SENT, "note_id": note_id, "parameter": parameter, "value": value}
+
+
+@tool
+def release_note(note_id: int, velocity: int = 0, external: bool = False) -> dict[str, object]:
+    """Release one held note, preserving other voices. Release velocity is 0-127."""
+    try:
+        if note_id != 0:
+            performance.check_id(note_id)
+        if not 0 <= velocity <= 127:
+            raise ValueError("Use release velocity 0-127.")
+        with _playback_lock:
+            voice = _voices.held.get(note_id)
+            if voice is not None:
+                _voices.release(client().send, voice, velocity)
+            elif external:
+                client().send("/mnote/rel", 0.0, float(velocity), float(note_id))
+            else:
+                raise ValueError("Unknown held note ID. Use held_notes to inspect local note-ons.")
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
+    return {**_SENT, "note_id": note_id, "release_velocity": velocity}
+
+
+@tool
+def held_notes() -> dict[str, object]:
+    """List note-ons this server owns. The synth does not expose a sounding-voice query."""
+    with _playback_lock:
+        voices = [
+            {"note_id": v.id, "address": v.address, "pitch": v.pitch} for v in _voices.held.values()
+        ]
+        running = _playback is not None
+    return {
+        "ok": True,
+        "voices": voices,
+        "timed_playback": running,
+        "source": "local note tracking",
+    }
+
+
+def _perform(
+    synth: SurgeOscClient, events: list[performance.ScoreEvent], run: performance.PlaybackRun
+) -> dict[str, object]:
+    global _playback
+    active: dict[int, performance.Voice] = {}
+    error = None
+    try:
+        for event in events:
+            run.stop.wait(max(0.0, run.started + event.seconds - time.monotonic()))
+            with _playback_lock:
+                if run.stop.is_set():
+                    break
+                if event.action == "on":
+                    active[event.voice] = _voices.start(
+                        synth.send, event.address, event.value, event.velocity
+                    )
+                elif event.action == "off":
+                    _voices.release(synth.send, active[event.voice], event.velocity)
+                    del active[event.voice]
+                else:
+                    voice = active[event.voice]
+                    if _voices.held.get(voice.id) is voice:
+                        synth.send(f"/ne/{event.address}", float(voice.id), event.value)
+                run.processed += 1
+    except (OSError, ValueError) as exc:
+        error = f"Playback interrupted: {exc}. Check held_notes."
+    finally:
+        with _playback_lock:
+            try:
+                _voices.release_owned(synth.send, list(active.values()))
+            except OSError as exc:
+                error = f"Some note releases failed: {exc}. Check held_notes and use stop_notes."
+            run.error = error
+            run.finished = time.monotonic()
+            run.state = "failed" if error else ("stopped" if run.stop.is_set() else "completed")
+            _playback = None
+            run.done.set()
+    return {**_SENT, **run.status(), "ok": error is None}
+
+
+@tool
+def play_performance(
+    notes: performance.ScoreInput, bpm: float = 120.0, background: bool = False
+) -> dict[str, object]:
+    """Play polyphonic notes on a beat grid with per-note expression and release velocities.
+    Each note takes at, duration, note or frequency_hz, optional velocity, release_velocity and
+    expression points [{at, parameter, value}] relative to its start. For a long score use
+    background=True, then performance_status or stop_performance with the returned ID."""
+    global _playback, _last_performance
+    try:
+        events = performance.compile_score(notes, bpm)
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
+    synth = client()
+    stop = threading.Event() if background else (_cancelled.get() or threading.Event())
+    with _playback_lock:
+        if _changing_patch or _playback is not None:
+            return {
+                "ok": False,
+                "error": "Playback or a patch change is in progress. Use stop_notes or wait.",
+            }
+        run = performance.PlaybackRun(len(notes), len(events), events[-1].seconds, stop)
+        _playback = stop
+        _last_performance = run
+        if background:
+            worker = threading.Thread(
+                target=_perform, args=(synth, events, run), name="surge-score", daemon=True
+            )
+            try:
+                worker.start()
+            except RuntimeError as exc:
+                run.state = "failed"
+                run.error = str(exc)
+                run.finished = time.monotonic()
+                run.done.set()
+                _playback = None
+                return {"ok": False, **run.status()}
+            return {
+                "ok": True,
+                "delivery": "scheduled",
+                "verified": False,
+                **run.status(),
+                "tip": "Use performance_status to check completion or interruptions.",
+            }
+    return _perform(synth, events, run)
+
+
+@tool
+def performance_status(performance_id: str = "") -> dict[str, object]:
+    """Inspect progress or the final result of the latest performance."""
+    with _playback_lock:
+        run = _last_performance
+        if performance_id and (run is None or run.id != performance_id):
+            return {
+                "ok": False,
+                "error": "Unknown performance ID. Omit it to inspect the latest score.",
+            }
+        return {"ok": True, **(run.status() if run else {"state": "idle"})}
+
+
+@tool
+def stop_performance(performance_id: str) -> dict[str, object]:
+    """Stop the identified score and release its voices. Other held notes continue."""
+    with _playback_lock:
+        run = _last_performance
+        if run is None or run.id != performance_id:
+            return {"ok": False, "error": "Unknown performance ID. Check performance_status."}
+        if not run.done.is_set():
+            run.state = "stopping"
+            run.stop.set()
+    run.done.wait(_VERIFY_DEADLINE_S)
+    return performance_status(performance_id)
 
 
 @tool
@@ -1219,7 +1745,7 @@ def play_melody(
 
 @tool
 def play_frequency(hz: float, seconds: float = 1.0, velocity: int = 90) -> dict[str, object]:
-    """Audition a frequency in Hz, including microtonal pitches between MIDI notes."""
+    """Audition Hz between MIDI notes. Use set_standard_tuning for absolute concert pitch."""
     if not 8.176 <= hz <= 12543.854:
         return {"ok": False, "error": "Use a frequency from 8.176 to 12543.854 Hz."}
     return {**_audition([[hz]], velocity, seconds, "/fnote"), "hz": hz}
@@ -1231,7 +1757,23 @@ def stop_notes(immediate: bool = False) -> dict[str, object]:
     with _playback_lock:
         if _playback is not None:
             _playback.set()
-        client().send("/allsoundoff" if immediate else "/allnotesoff")
+        synth = client()
+        try:
+            _voices.release_owned(synth.send, list(_voices.held.values()))
+        finally:
+            synth.send("/allsoundoff" if immediate else "/allnotesoff")
+            _voices.held.clear()
+    return dict(_SENT)
+
+
+def _send_channel_message(address: str, *args: float) -> dict[str, object]:
+    synth = client()
+    if synth.uses_legacy_protocol():
+        return {
+            "ok": False,
+            "error": f"Legacy OSC lacks {address}. Use per-note expression for individual voices.",
+        }
+    synth.send(address, *args)
     return dict(_SENT)
 
 
@@ -1240,8 +1782,7 @@ def send_midi_cc(controller: int, value: int, channel: int = 1) -> dict[str, obj
     """Send a MIDI controller, e.g. modulation wheel CC1 or sustain CC64. Channels are 1-16."""
     if not (1 <= channel <= 16 and 0 <= controller <= 127 and 0 <= value <= 127):
         return {"ok": False, "error": "Use channel 1-16 and controller/value 0-127."}
-    client().send("/cc", float(channel - 1), float(controller), float(value))
-    return dict(_SENT)
+    return _send_channel_message("/cc", float(channel - 1), float(controller), float(value))
 
 
 @tool
@@ -1249,8 +1790,7 @@ def pitch_bend(value: float = 0.0, channel: int = 1) -> dict[str, object]:
     """Bend a channel from -1 to 1. Zero returns the wheel to its center."""
     if not 1 <= channel <= 16 or not -1 <= value <= 1:
         return {"ok": False, "error": "Use channel 1-16 and bend -1 to 1."}
-    client().send("/pbend", float(channel - 1), float(value))
-    return dict(_SENT)
+    return _send_channel_message("/pbend", float(channel - 1), float(value))
 
 
 @tool
@@ -1263,10 +1803,8 @@ def send_aftertouch(value: int, channel: int = 1, note: str = "") -> dict[str, o
             midi = _midi(note)
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
-        client().send("/poly_at", float(channel - 1), float(midi), float(value))
-    else:
-        client().send("/chan_at", float(channel - 1), float(value))
-    return dict(_SENT)
+        return _send_channel_message("/poly_at", float(channel - 1), float(midi), float(value))
+    return _send_channel_message("/chan_at", float(channel - 1), float(value))
 
 
 @tool
@@ -1336,7 +1874,7 @@ def guide_resource() -> str:
     return (
         "# Surge XT MCP guide\n\n"
         "1. Install Surge XT 1.3.4 and open it (standalone or DAW plugin).\n"
-        "2. Menu -> OSC Settings: enable OSC In (53280) and OSC Out (127.0.0.1:53281).\n"
+        f"2. Set OSC In to {_config.osc_send_port} and OSC Out to {_config.osc_recv_port}.\n"
         "3. Call surge_status, then design_sound -> apply_recipe -> play_chord.\n"
         "4. Refine with set_filter / set_envelope / set_parameter, then save_patch.\n\n"
         "Floats are normalized. Integers use raw values. Use get_parameter to see "
@@ -1354,6 +1892,22 @@ def parameters_resource() -> str:
             f"- {spec.key} -> {spec.address} [{spec.section}, {spec.kind}] {spec.description}"
         )
     return "\n".join(lines)
+
+
+@mcp.resource("surge://performance")
+def performance_resource() -> str:
+    """Held note workflow, expression units and a beat-based polyphonic score example."""
+    return (
+        "start_note accepts a MIDI name/number or frequency_hz. Keep the returned note_id. "
+        "set_note_expression changes that voice; release_note ends it. held_notes lists local "
+        "note ownership. stop_notes interrupts a score and clears held notes.\n"
+        "Expression values: volume 0-4, pitch -120..120 semitones, pan 0=left to 1=right, "
+        "timbre/pressure 0-1. Route timbre or polyphonic aftertouch (pat) to hear those sources. "
+        "Use set_standard_tuning for absolute concert-pitch Hz.\n"
+        'play_performance example: {"bpm":100,"notes":[{"note":"F#3","duration":2,'
+        '"expression":[{"at":1,"parameter":"pitch","value":2}]},'
+        '{"at":0.5,"duration":1,"note":"A3","release_velocity":40}]}'
+    )
 
 
 @mcp.prompt()
@@ -1417,8 +1971,14 @@ def main() -> None:
             _run_transport()
     finally:
         if _client is not None:
-            _client.close()
-            _client = None
+            try:
+                with _playback_lock:
+                    if _playback is not None:
+                        _playback.set()
+                    _voices.release_owned(_client.send, list(_voices.held.values()))
+            finally:
+                _client.close()
+                _client = None
 
 
 def _run_transport() -> None:

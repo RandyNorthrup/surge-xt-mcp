@@ -5,6 +5,7 @@ import concurrent.futures
 import socket
 import threading
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -221,6 +222,7 @@ def test_disconnected_reads_and_stale_saves(
     )
     monkeypatch.setattr(server, "_client", osc)
     monkeypatch.setattr(server, "_VERIFY_DEADLINE_S", 0.12)
+    monkeypatch.setattr(server, "_config", replace(server._config, patch_timeout=0.12))
     try:
         assert not server.surge_status()["connected"]
         for read in (
@@ -409,7 +411,57 @@ def test_legacy_patch_query_error_reports_upgrade(monkeypatch: pytest.MonkeyPatc
         def ping(self) -> QueryResult:
             return QueryResult("/patch", [OscReply("/error", ("No query available for 'patch'",))])
 
+        def query(self, address: str) -> QueryResult:
+            return QueryResult(address)
+
     monkeypatch.setattr(server, "_client", OlderSurge())
     status = server.surge_status()
     assert status["ok"] is False and status["connected"] is False
     assert "1.3.4" in str(status["hint"]) and "replied" in str(status["hint"])
+
+
+def test_legacy_notifications_and_typed_tool_results(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    class Legacy(FakeSurge):
+        macro = 0.125
+
+        def _handle(self, address: str, *args: object) -> None:
+            self.received.append((address, args))
+            if address == "/q/patch":
+                self.reply.send_message("/error", "No query available for 'patch'")
+            elif address in ("/q/param/macro/1", "/q/all_params"):
+                self.reply.send_message(
+                    "/param/macro/1", f"{self.macro * 100:.3f} % {self.macro:.8f} (normalized)"
+                )
+            elif address == "/param/macro/1":
+                self.macro = float(str(args[0]))
+            elif address == "/patch/load":
+                self.reply.send_message("/patch/load", str(args[0]) + ".fxp")
+            elif address == "/patch/incr_category":
+                self.reply.send_message("/patch/load", "Factory/Keys/Next.fxp")
+
+    fake = Legacy()
+    fake.start()
+    osc = SurgeOscClient(
+        ServerConfig(osc_send_port=fake.in_port, osc_recv_port=fake.out_port, osc_timeout=0.35)
+    )
+    monkeypatch.setattr(server, "_client", osc)
+    try:
+        status = server.surge_status()
+        assert (
+            status["connected"]
+            and status["osc_protocol"] == "legacy_text"
+            and status["current_patch"] is None
+        )
+        assert server.get_parameter("macro_1")["value"] == 0.125
+        assert server.set_macro(1, 0.25)["verified"]
+        assert server.discover_parameters()["parameters"][0]["value"] == 0.25
+        p = tmp_path / "Original.fxp"
+        p.touch()
+        assert server.load_patch(path=str(p))["confirmation"] == "patch load notification"
+        assert server.next_patch(category=True)["current_patch"] == "Factory/Keys/Next.fxp"
+        assert not server.pitch_bend(0.5)["ok"]
+    finally:
+        osc.close()
+        fake.stop()
