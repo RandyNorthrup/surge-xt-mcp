@@ -424,3 +424,22 @@ def test_background_completion_and_stale_id(synth: Synth) -> None:
     assert server.performance_status(run["performance_id"])["state"] == "completed"
     assert server.play_performance([{"note": 70, "duration": 0.01}])["ok"]
     assert not server.performance_status(run["performance_id"])["ok"]
+
+
+def test_panic_orders_release_before_hard_cut_even_without_reply(
+    synth: Synth, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    trace = []
+
+    def send(address: str, *args: float) -> None:
+        trace.append(address)
+
+    def query(address: str, timeout: float | None = None) -> QueryResult:
+        trace.append("read " + address)
+        assert timeout is not None and 0 < timeout <= 0.1
+        return QueryResult(address)
+
+    monkeypatch.setattr(synth, "send", send)
+    monkeypatch.setattr(synth, "query", query)
+    assert server.stop_notes(immediate=True)["delivery"] == "sent"
+    assert trace == ["/allnotesoff", "read /param/macro/1", "/allsoundoff"]

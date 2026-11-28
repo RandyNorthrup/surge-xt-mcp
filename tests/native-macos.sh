@@ -39,7 +39,10 @@ if ! grep -q 'Output Audio Device' "$work/devices.log"; then
     done
 fi
 cat "$work/devices.log"
-device=$(sed -nE 's/.*Output Audio Device: \[([0-9]+\.[0-9]+)\].*/\1/p' "$work/devices.log" | head -1)
+# Prefer the runner's native null device over its shared virtual speakers.
+devices=$(grep 'Output Audio Device' "$work/devices.log")
+preferred=$(grep -iE 'null audio|blackhole' <<< "$devices" || true)
+device=$(sed -nE 's/.*Output Audio Device: \[([0-9]+\.[0-9]+)\].*/\1/p' <<< "${preferred:-$devices}" | head -1)
 test -n "$device"
 "$cli" "--audio-interface=$device" "--osc-in-port=$SURGE_OSC_SEND_PORT" \
     "--osc-out-port=$SURGE_OSC_RECV_PORT" --no-stdin > "$work/synth.log" 2>&1 &

@@ -1449,6 +1449,7 @@ _playback: threading.Event | None = None
 _changing_patch = False
 _last_performance: performance.PlaybackRun | None = None
 _MAX_AUDITION_SECONDS = 30.0
+_PANIC_HANDOFF_SECONDS = 0.10
 _MAX_CHORD_NOTES = 32
 _MAX_MELODY_NOTES = 256
 _SENT = {
@@ -1676,7 +1677,10 @@ def performance_status(performance_id: str = "") -> dict[str, object]:
                 "ok": False,
                 "error": "Unknown performance ID. Omit it to inspect the latest score.",
             }
-        return {"ok": True, **(run.status() if run else {"state": "idle"})}
+        return {
+            "ok": run is None or run.error is None,
+            **(run.status() if run else {"state": "idle"}),
+        }
 
 
 @tool
@@ -1754,16 +1758,28 @@ def play_frequency(hz: float, seconds: float = 1.0, velocity: int = 90) -> dict[
 @tool
 def stop_notes(immediate: bool = False) -> dict[str, object]:
     """Interrupt the current audition and release notes. immediate=True also cuts sound tails."""
+    release_error = None
     with _playback_lock:
         if _playback is not None:
             _playback.set()
         synth = client()
         try:
             _voices.release_owned(synth.send, list(_voices.held.values()))
-        finally:
-            synth.send("/allsoundoff" if immediate else "/allnotesoff")
-            _voices.held.clear()
-    return dict(_SENT)
+        except OSError as exc:
+            release_error = str(exc)
+        if immediate:
+            # Release gated keys first. Keep the hard cut available to send-only clients,
+            # and keep concurrent MCP note-ons out of this handoff.
+            try:
+                synth.send("/allnotesoff")
+                synth.query("/param/macro/1", timeout=_PANIC_HANDOFF_SECONDS)
+            except OSError as exc:
+                release_error = str(exc)
+            synth.send("/allsoundoff")
+        else:
+            synth.send("/allnotesoff")
+        _voices.held.clear()
+    return {**_SENT, "release_error": release_error}
 
 
 def _send_channel_message(address: str, *args: float) -> dict[str, object]:

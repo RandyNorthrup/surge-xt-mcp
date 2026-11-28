@@ -154,6 +154,7 @@ async def test_disposable_synth(tmp_path: Path) -> None:
         previous = (await checked("next_patch", category=True, previous=True))["current_patch"]
         assert Path(previous).parent != Path(category).parent
         await checked("load_patch", name="Init Saw")
+        assert (await checked("set_standard_tuning"))["verified"]
         # Every documented /ne kind is sent to an independently identified sounding note.
         lead = await checked("start_note", note="C4", velocity=80)
         harmony = await checked("start_note", frequency_hz=329.63, velocity=75)
