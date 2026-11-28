@@ -1,6 +1,6 @@
-# Release candidate verification
+# RC1 verification
 
-Tested November 28, 2026. The Python package builds as version 0.2.0rc1. Publication and macOS execution are pending.
+Tested November 28, 2026. The Python package builds as version 0.2.0rc1. At that revision macOS execution and publication were pending. [RC2 release review and hosted matrix](ship-review.md)
 
 | Target | Result |
 | --- | --- |
@@ -36,4 +36,4 @@ uv build --no-sources
 
 For live verification, start a **disposable** Surge instance with OSC In and Out enabled. The test changes its current patch, routes, tuning and controller state. Set `SURGE_TEST_DISPOSABLE=1` and set `SURGE_OSC_SEND_PORT` and `SURGE_OSC_RECV_PORT` to that instance's ports. Set `SURGE_TEST_RENDER=1` to require real surgepy and NumPy. Run `uv run pytest tests/test_mcp_workflows.py -k disposable`. To test an installed wheel, set `SURGE_TEST_SERVER_PYTHON` to the Python executable in its environment.
 
-macOS remains in the hosted CI matrix. The next release step is to run that matrix on the release candidate before tagging or publishing.
+RC2 subsequently completed the hosted matrix. See the release review above for platform results and remaining acceptance work.

@@ -1,5 +1,16 @@
 # 0.2.0 release review
 
+## Release recommendation
+
+Ready for prerelease feedback on the documented Surge XT 1.3.4 workflows. Hold a blanket stable or full-feature-parity claim. Users working inside a DAW and native synth users on macOS or Linux still need representative live acceptance tests. Per-note expression and the other uncovered OSC controls require an explicit scope decision before advertising full parity.
+
+| RC2 verification | Observed result |
+| --- | --- |
+| Installed wheel on Windows, Python 3.12 | All 61 tests passed, including a disposable Surge XT 1.3.4 instance and native audio rendering. Wheel SHA-256: `40df54b95ce2d5c380d608373cb3ba7efe4eb3eb1b157f4cee32600043f535cc`. |
+| Hosted Windows, macOS and Ubuntu, Python 3.11–3.13 | All nine jobs passed on the implementation commit. Each ran 60 tests and skipped the opt-in live test. Runtime dependency audits reported no known vulnerabilities. [CI results](https://github.com/RandyNorthrup/surge-xt-mcp/actions/runs/46180029515) |
+| Claude Code 2.1.288 on Windows | Its own MCP health check reported Connected when launched against the installed wheel through stdio in an isolated local configuration. No model-driven session or DAW listening test was performed. |
+| Release status | Candidate under review in [draft PR 4](https://github.com/RandyNorthrup/surge-xt-mcp/pull/4). |
+
 ## What the song exercised
 
 The Night Relay capture contains 147 calls covering all 38 registered MCP tools on Surge XT 1.3.4. It used real OSC and rendered 78 stereo clips. The score, sequencing and mastering ran outside the MCP server. The capture exercised two deliberate rejection cases. [Song evidence](night-relay.md)
@@ -13,7 +24,7 @@ An independent Windows test installed the RC1 wheel whose SHA-256 is `e3f7eb3431
 | Protocol versions | The official 1.3.0 source rejects `/q/patch` and returns strings for parameter queries. The 1.3.4 protocol returns typed values. Use 1.3.4 for the verified live workflow. The legacy diagnostic regression uses the upstream response. |
 | Advanced performance | The server has channel pitch bend, channel/polyphonic pressure and timed note auditions. Surge also has addressed per-note expression for pitch, pan, volume, pressure and timbre. The MCP server does not expose that interface. |
 | Other OSC operations | Category stepping, setting the default tuning directories and writing parameter-specific deform modes remain outside the tool set. An absolute patch or tuning path and parameter option inspection cover related user workflows. |
-| Music hosts and clients | Desktop/plugin-host operation in an actual DAW and product-specific client setups need separate acceptance evidence. Current protocol tests drive SDK clients over stdio and Streamable HTTP. |
+| Music hosts and clients | Claude Code connected over stdio. SDK clients exercised both transports. A real DAW plug-in session, Claude Desktop and Cursor workflows still need separate acceptance evidence. |
 | Native audio | Windows native rendering was verified with separately built surgepy. The universal Python wheel leaves surgepy optional. CI's portable suite exercises the unavailable-renderer path. |
 | Assurance | UDP delivery has no performance acknowledgment. Local audio measurements verify native renders. The project has no basis for promising that every live instrument configuration or every Surge UI operation has been exercised. |
 

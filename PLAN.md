@@ -47,7 +47,7 @@ The M2 ledger below records the first release candidate at commit `59afcac`; its
 
 ## M2 acceptance and verification
 
-This checkout targets 0.2.0rc1. The installed Windows library contains 637 factory patches and 2,371 third-party patches. Verification covers standalone discovery, a disposable official CLI synth, native audio and both MCP transports. See [readiness](docs/verification/readiness.md) and [verification results](docs/verification/results.md).
+The M2 checkout targeted 0.2.0rc1. The installed Windows library contains 637 factory patches and 2,371 third-party patches. Verification covers standalone discovery, a disposable official CLI synth, native audio and both MCP transports. See [readiness](docs/verification/readiness.md) and [verification results](docs/verification/results.md).
 
 ```quality-ledger
 {
