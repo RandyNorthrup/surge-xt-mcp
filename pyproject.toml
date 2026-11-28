@@ -1,0 +1,92 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "surge-xt-mcp"
+version = "0.1.0b0"
+description = "Professional MCP server for Surge XT — AI sound design, live OSC control, patch management, and offline rendering"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+authors = [{ name = "Randy Northrup" }]
+keywords = [
+  "mcp",
+  "model-context-protocol",
+  "surge-xt",
+  "synthesizer",
+  "osc",
+  "sound-design",
+  "music-production",
+  "ai-audio",
+]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "Intended Audience :: End Users/Desktop",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Multimedia :: Sound/Audio",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = [
+  "mcp>=1.12.0,<2.0.0",
+  "pydantic>=2.9.0",
+  "python-osc>=1.9.0",
+]
+
+[project.optional-dependencies]
+render = ["numpy>=1.26"]
+dev = [
+  "mypy>=1.11",
+  "pytest>=8.3",
+  "pytest-asyncio>=0.24",
+  "ruff>=0.6",
+]
+
+[project.urls]
+Homepage = "https://github.com/RandyNorthrup/surge-xt-mcp"
+Repository = "https://github.com/RandyNorthrup/surge-xt-mcp"
+Issues = "https://github.com/RandyNorthrup/surge-xt-mcp/issues"
+Documentation = "https://github.com/RandyNorthrup/surge-xt-mcp#readme"
+
+[project.scripts]
+surge-xt-mcp = "surge_xt_mcp.server:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/surge_xt_mcp"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = [
+  "E", "F", "I", "N", "W", "UP", "B", "A", "SIM", "RET", "ARG", "PLR", "RUF",
+]
+ignore = ["PLR0912", "PLR0913", "PLR0915", "PLR0917", "PLR2004", "RUF001"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests_*.py" = ["ARG"]
+"tests/*.py" = ["ARG"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+files = ["src/surge_xt_mcp"]
+mypy_path = "src"
+
+[[tool.mypy.overrides]]
+module = ["pythonosc.*", "mcp.*", "surgepy", "numpy"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "-q"

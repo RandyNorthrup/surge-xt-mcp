@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="320" viewBox="0 0 1280 320">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b1026"/>
+      <stop offset="0.55" stop-color="#1b1140"/>
+      <stop offset="1" stop-color="#3b0f4f"/>
+    </linearGradient>
+    <linearGradient id="wave" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#22d3ee"/>
+      <stop offset="0.5" stop-color="#a78bfa"/>
+      <stop offset="1" stop-color="#f472b6"/>
+    </linearGradient>
+  </defs>
+  <rect width="1280" height="320" fill="url(#bg)"/>
+  <path d="M0 210 C120 120, 220 290, 360 200 S620 90, 760 190 S1040 280, 1280 140" fill="none" stroke="url(#wave)" stroke-width="7" stroke-linecap="round" opacity="0.95"/>
+  <path d="M0 235 C160 160, 300 300, 480 215 S820 130, 980 220 S1180 260, 1280 190" fill="none" stroke="#22d3ee" stroke-width="3" stroke-linecap="round" opacity="0.45"/>
+  <text x="640" y="118" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="72" font-weight="800" fill="#ffffff">Surge XT MCP</text>
+  <text x="640" y="168" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="27" fill="#c4b5fd">AI sound design and live control for the Surge XT synthesizer</text>
+  <text x="640" y="272" text-anchor="middle" font-family="Consolas, monospace" font-size="20" fill="#67e8f9">design it in words - hear it in Surge XT</text>
+</svg>

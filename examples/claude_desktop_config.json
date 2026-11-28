@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "surge-xt": {
+      "command": "uvx",
+      "args": ["--from", "git+https://github.com/RandyNorthrup/surge-xt-mcp", "surge-xt-mcp"]
+    }
+  }
+}

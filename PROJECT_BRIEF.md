@@ -1,0 +1,61 @@
+# Project Brief — Surge XT MCP
+
+Status: **Confirmed for v0.1.0 beta** (owner decisions recorded below). Update this file whenever the product contract changes; `PLAN.md` tracks delivery.
+
+## Problem and users
+
+- **Problem:** Surge XT is one of the most powerful free synthesizers (2 scenes, 3 oscillators per scene, deep modulation, ~3,000 factory patches), but sound design requires manual knob work. AI assistants cannot hear, browse, or shape it.
+- **Primary users:** music producers and sound designers who use MCP clients (Claude Desktop, Claude Code, Cursor) and want to design, find, and tweak Surge XT sounds conversationally.
+- **Secondary users:** MCP developers who need a reference-quality audio MCP server; researchers auditioning patches programmatically.
+- **Excluded for v1:** non-Surge synths, full DAW control (transport/mixing beyond Surge XT), mobile apps.
+
+## Outcome and success measures
+
+- A user can go from a sentence ("dark punchy bass") to an audible, saved Surge XT patch without touching the synth UI.
+- Success = live round-trip verified end-to-end (status → recipe → apply → chord → save), offline tools (browse/recipes/catalog) working with no synth running, and a one-command MCP client install from a public GitHub repo.
+- Failure even if shipped: tools that report success without Surge XT confirming (silent OSC fire-and-forget must be paired with readback guidance), or a render tool that fabricates audio.
+
+## First release (v0.1.0 beta) scope
+
+**Must have:** stdio MCP server (Python + FastMCP); OSC live control compatible with the **standard Surge XT 1.3+ installer** (OSC In 53280 / Out 53281); patch browse/load/save/random/step; curated parameter get/set with display readback plus raw-address escape hatch; filter/envelope/macro/wavetable/modulation helpers; English-to-recipe sound design; note/chord/melody audition; doctor/status diagnostics; resources and prompts; optional surgepy WAV rendering that degrades honestly; professional public repo (README banner/badges, LICENSE, CI, examples).
+
+**Non-goals for v1:** PyPI publishing (GitHub install first; PyPI is a fast follow), full 600-parameter typed wrappers (live discovery + raw access covers it), Surge FX (separate plugin) control, GUI, telemetry, accounts, signing/notarization (pure Python package — N/A with reason: no executables are shipped).
+
+## Journeys (priority order)
+
+1. Connect and verify (`surge_doctor` → `surge_status`).
+2. Describe → design → apply → audition → save a new sound.
+3. Find an existing patch by category/search, load it, and tweak brightness/shape.
+4. Explain the current patch and suggest variations.
+5. (Optional) Render a WAV preview headlessly when surgepy is present.
+
+## Product shape, platforms, distribution
+
+- Shape: local MCP server package, single-user, runs on the same machine as Surge XT (OSC over loopback by default; LAN via `SURGE_OSC_HOST`).
+- Platforms: Windows, macOS, Linux; Python 3.11+; stdio primary, Streamable HTTP optional.
+- Distribution: public GitHub repo `RandyNorthrup/surge-xt-mcp`, semver with prerelease beta tags, GitHub Releases; PyPI after beta feedback. No telemetry, no update checks, no license checks. Works indefinitely if upstream services disappear.
+- Signing: N/A — no binaries; users verify via Git tags/checksums. Rollback = pin a previous tag in the client config.
+
+## Brand, accessibility, quality targets
+
+- Brand: original banner/social artwork in `assets/` (waveform motif, dark violet/cyan). No Surge XT logo reuse (not affiliated). README is the storefront: banner, badges, copy-ready client configs.
+- Accessibility: server is text/CLI only; docs use plain language and real units. N/A for screen-reader UI testing with reason: no visual UI is shipped.
+- Quality gates: ruff, mypy strict, pytest (including fake-Surge OSC round-trip and red-drill-style negative cases), CI on Windows/Ubuntu/macOS × Python 3.11–3.13. Every README command must have been run successfully.
+- Performance: patch scan of ~3,000 files must stay interactive (limit-capped); OSC queries settle in under the configured timeout.
+
+## Data, security, operations
+
+- Data: patch names/paths and parameter values only. No personal data, no credentials, no network beyond loopback OSC/HTTP as configured. HTTP transport binds loopback by default; users who expose it own TLS/auth.
+- Security: input validation on every tool (ranges, note parsing, recipe addresses), no shell execution, dependencies pinned by lockfile in CI, Dependabot enabled.
+- Operations/support: GitHub Issues; maintainer is repo owner. Retirement: archive repo with README pointer; installed copies keep working (no service dependency).
+
+## Decision ledger
+
+| Decision | State | Notes |
+| --- | --- | --- |
+| Stack: Python + FastMCP (official `mcp` SDK) | Confirmed | Owner selected; aligns with surgepy/numpy path |
+| Control: OSC-first for standard installer + optional surgepy + file browsing | Confirmed | Owner asked for most feature-rich, robust, standard-release compatible; surgepy cannot be required (native build) |
+| Scope: everything, shipped as 0.1.0 beta | Confirmed | Owner direction |
+| License: MIT for this server; Surge XT remains GPL-3.0 | Assumed (reversible) | No Surge code is linked or redistributed |
+| Repo: `RandyNorthrup/surge-xt-mcp`, public | Confirmed | Owner: repo will be public |
+| PyPI name `surge-xt-mcp` | Open (non-blocking) | Reserve at first PyPI publish; owner owns the account action |
