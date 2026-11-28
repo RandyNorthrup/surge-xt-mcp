@@ -18,7 +18,11 @@ wire value, so agents can reason in real units (Hz, semitones, dB).
 
 from __future__ import annotations
 
+import math
+import re
 from dataclasses import dataclass
+
+from surge_xt_mcp.osc_client import QueryResult
 
 OSC_TYPES: tuple[str, ...] = (
     "Classic",
@@ -33,6 +37,40 @@ OSC_TYPES: tuple[str, ...] = (
     "String",
     "Twist",
     "Alias",
+)
+
+# Surge XT 1.3.4 fx_type_names, indexed by the wire ID.
+EFFECT_TYPES = (
+    "Off",
+    "Delay",
+    "Reverb 1",
+    "Phaser",
+    "Rotary Speaker",
+    "Distortion",
+    "EQ",
+    "Frequency Shifter",
+    "Conditioner",
+    "Chorus",
+    "Vocoder",
+    "Reverb 2",
+    "Flanger",
+    "Ring Modulator",
+    "Airwindows",
+    "Neuron",
+    "Graphic EQ",
+    "Resonator",
+    "CHOW",
+    "Exciter",
+    "Ensemble",
+    "Combulator",
+    "Nimbus",
+    "Tape",
+    "Treemonster",
+    "Waveshaper",
+    "Mid-Side Tool",
+    "Spring Reverb",
+    "Bonsai",
+    "Audio Input",
 )
 
 PLAY_MODES: tuple[str, ...] = (
@@ -456,7 +494,9 @@ def resolve_address(
 ) -> str | None:
     """Map a friendly key (or raw OSC address) to a concrete OSC address."""
     raw = name.strip()
-    if raw.startswith("/param/") or raw.startswith("/mod/"):
+    if scene.lower() not in {"a", "b"} or osc not in range(1, 4):
+        return None
+    if re.fullmatch(r"/param/(?:[a-zA-Z0-9_]+/)*[a-zA-Z0-9_]+", raw):
         return raw
     spec = get_spec(raw)
     if spec is None:
@@ -464,18 +504,44 @@ def resolve_address(
     return spec.render(scene=scene.lower(), osc=osc, unit=unit, lfo=lfo)
 
 
-def spec_for_address(address: str, scene: str = "a", osc: int = 1) -> ParamSpec | None:
-    """Find the catalog spec matching a concrete address, if it is curated.
+_BY_ADDRESS = {
+    spec.render(scene=scene, osc=osc): spec
+    for spec in CATALOG
+    for scene in ("a", "b")
+    for osc in (1, 2, 3)
+}
 
-    Tries the given scene/osc first, then every scene/osc/unit/lfo
-    combination, so recipe steps for scene B still resolve.
-    """
-    for spec in CATALOG:
-        if spec.render(scene=scene.lower(), osc=osc) == address:
-            return spec
-    for try_scene in ("a", "b"):
-        for n in (1, 2, 3, 4, 5, 6):
-            for spec in CATALOG:
-                if spec.render(scene=try_scene, osc=n, unit=n, lfo=n) == address:
-                    return spec
-    return None
+
+def spec_for_address(address: str) -> ParamSpec | None:
+    """Look up a concrete address in either scene."""
+    return _BY_ADDRESS.get(address)
+
+
+def read_doc(args: tuple[object, ...]) -> dict[str, object] | None:
+    if len(args) < 4 or args[1] not in ("float", "int", "bool"):
+        return None
+    try:
+        minimum, maximum = float(str(args[2])), float(str(args[3]))
+    except ValueError:
+        return None
+    if not (math.isfinite(minimum) and math.isfinite(maximum) and minimum <= maximum):
+        return None
+    return {"name": str(args[0]), "kind": str(args[1]), "min": minimum, "max": maximum}
+
+
+def live_parameters(result: QueryResult) -> list[dict[str, object]]:
+    """Join the synth's value, documentation and option packets by exact OSC address."""
+    rows: dict[str, dict[str, object]] = {}
+    for reply in result.replies:
+        base = reply.address.removeprefix("/doc")
+        if not base.startswith("/param/") or base.endswith(("+", "/ext")):
+            continue
+        row = rows.setdefault(base, {"address": base})
+        if reply.address.startswith("/doc/"):
+            row.update(read_doc(reply.args) or {})
+        elif reply.args and isinstance(reply.args[0], (int, float)):
+            row["value"] = reply.args[0]
+            row["display"] = reply.args[1] if len(reply.args) > 1 else None
+            if base.startswith("/param/macro/"):
+                row.update(kind="float", min=0.0, max=1.0)
+    return [rows[a] for a in sorted(rows) if "value" in rows[a]]

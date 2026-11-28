@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 import sys
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -37,28 +38,44 @@ def default_patch_roots() -> list[PatchRoot]:
     if sys.platform == "win32":
         program_data = Path(os.environ.get("PROGRAMDATA", "C:\\ProgramData"))
         data = program_data / "Surge XT"
-        roots.append(PatchRoot(data / "patches_factory", "factory"))
-        roots.append(PatchRoot(data / "patches_3rdparty", "thirdparty"))
-        roots.append(PatchRoot(home / "Documents" / "Surge XT" / "Patches", "user"))
     elif sys.platform == "darwin":
-        roots.append(
-            PatchRoot(Path("/Library/Application Support/Surge XT/patches_factory"), "factory")
-        )
-        roots.append(
-            PatchRoot(Path("/Library/Application Support/Surge XT/patches_3rdparty"), "thirdparty")
-        )
-        roots.append(PatchRoot(home / "Documents" / "Surge XT" / "Patches", "user"))
+        shared = Path("/Library/Application Support/Surge XT")
+        local = home / "Library/Application Support/Surge XT"
+        data = local if (local / "patches_factory").is_dir() else shared
     else:
         xdg = Path(os.environ.get("XDG_DATA_HOME", home / ".local" / "share"))
-        roots.append(PatchRoot(xdg / "surge-xt" / "patches_factory", "factory"))
-        roots.append(PatchRoot(xdg / "surge-xt" / "patches_3rdparty", "thirdparty"))
-        roots.append(PatchRoot(home / "Documents" / "Surge XT" / "Patches", "user"))
+        data_dirs = [
+            xdg,
+            *(
+                Path(v)
+                for v in os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share").split(":")
+                if v
+            ),
+        ]
+        candidates = [base / name for base in data_dirs for name in ("Surge XT", "surge-xt")]
+        data = next(
+            (candidate for candidate in candidates if (candidate / "patches_factory").is_dir()),
+            xdg / "surge-xt",
+        )
+    data = Path(os.environ.get("SURGE_DATA_DIR") or data).expanduser().resolve()
+    user_dir = (
+        Path(os.environ.get("SURGE_USER_PATCH_DIR") or home / "Documents" / "Surge XT" / "Patches")
+        .expanduser()
+        .resolve()
+    )
+    roots.extend(
+        (
+            PatchRoot(data / "patches_factory", "factory"),
+            PatchRoot(data / "patches_3rdparty", "thirdparty"),
+            PatchRoot(user_dir, "user"),
+        )
+    )
     extra = os.environ.get("SURGE_PATCH_DIRS", "").strip()
     if extra:
         for part in extra.split(os.pathsep):
             part = part.strip()
             if part:
-                roots.append(PatchRoot(Path(part), "extra"))
+                roots.append(PatchRoot(Path(part).expanduser().resolve(), "extra"))
     return roots
 
 
@@ -69,26 +86,23 @@ def user_patches_dir() -> Path | None:
     return None
 
 
-def _scan_root(root: PatchRoot) -> list[PatchInfo]:
+def iter_patches(root: PatchRoot) -> Iterator[PatchInfo]:
     if not root.path.is_dir():
-        return []
-    found: list[PatchInfo] = []
-    for fxp in sorted(root.path.rglob("*.fxp")):
-        try:
-            relative = fxp.relative_to(root.path)
-        except ValueError:
-            continue
-        category = relative.parent.name if len(relative.parts) > 1 else "(root)"
-        found.append(
-            PatchInfo(
-                name=fxp.stem,
-                category=category,
-                source=root.source,
-                path=str(fxp),
-                load_path=str(fxp.with_suffix("")),
-            )
-        )
-    return found
+        return
+    for folder, directories, files in os.walk(root.path):
+        directories.sort()
+        parent = Path(folder)
+        category = "(root)" if parent == root.path else parent.name
+        for filename in sorted(files):
+            fxp = parent / filename
+            if fxp.suffix.lower() == ".fxp":
+                yield PatchInfo(
+                    name=fxp.stem,
+                    category=category,
+                    source=root.source,
+                    path=str(fxp),
+                    load_path=str(fxp.with_suffix("")),
+                )
 
 
 def scan_patches(
@@ -96,6 +110,7 @@ def scan_patches(
     search: str = "",
     source: str = "",
     limit: int = 100,
+    offset: int = 0,
 ) -> list[PatchInfo]:
     """List patches with optional category/search/source filters."""
     wanted_category = category.strip().lower()
@@ -105,10 +120,13 @@ def scan_patches(
     for root in default_patch_roots():
         if wanted_source and root.source != wanted_source:
             continue
-        for info in _scan_root(root):
+        for info in iter_patches(root):
             if wanted_category and info.category.lower() != wanted_category:
                 continue
             if needle and needle not in f"{info.name} {info.category}".lower():
+                continue
+            if offset > 0:
+                offset -= 1
                 continue
             results.append(info)
             if len(results) >= max(1, limit):
@@ -122,7 +140,7 @@ def list_categories(source: str = "") -> list[dict[str, object]]:
     for root in default_patch_roots():
         if wanted_source and root.source != wanted_source:
             continue
-        for info in _scan_root(root):
+        for info in iter_patches(root):
             key = (info.category, info.source)
             counts[key] = counts.get(key, 0) + 1
     return [
@@ -138,9 +156,48 @@ def find_patch(name: str) -> PatchInfo | None:
         return None
     substring: PatchInfo | None = None
     for root in default_patch_roots():
-        for info in _scan_root(root):
+        for info in iter_patches(root):
             if info.name.lower() == needle:
                 return info
             if substring is None and needle in info.name.lower():
                 substring = info
     return substring
+
+
+def patch_path(name: str, user: bool) -> Path:
+    """Resolve a patch name, retaining dotted names and containing user-relative paths."""
+    clean = name.strip()
+    if clean.lower().endswith(".fxp"):
+        clean = clean[:-4]
+    if not clean or Path(clean).name in {"", "..", "."} or "\x00" in clean:
+        raise ValueError("Supply a patch file name.")
+    path = Path(clean + ".fxp").expanduser()
+    if user:
+        root = user_patches_dir()
+        if root is None:
+            raise ValueError("Could not locate the Surge XT user patch directory.")
+        root = root.resolve()
+        path = (root / path).resolve()
+        if not path.is_relative_to(root):
+            raise ValueError("User patch paths must stay inside the user patch directory.")
+    return path.resolve()
+
+
+def saved_file_state(path: Path) -> tuple[int, int, int] | None:
+    """Identify a complete Surge FXP (the payload length is big endian at byte 56)."""
+    try:
+        with path.open("rb") as stream:
+            header = stream.read(60)
+            stat = os.fstat(stream.fileno())
+    except FileNotFoundError:
+        return None
+    if (
+        len(header) != 60
+        or header[:4] != b"CcnK"
+        or header[8:12] != b"FPCh"
+        or header[16:20] != b"cjs3"
+        or stat.st_size <= 60
+        or int.from_bytes(header[56:60], "big") != stat.st_size - 60
+    ):
+        return None
+    return stat.st_mtime_ns, stat.st_size, stat.st_ino

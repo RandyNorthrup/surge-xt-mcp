@@ -1,0 +1,11 @@
+{
+  "platform": "windows",
+  "tools": {
+    "pytest": "9.2.0",
+    "ruff": "0.17.6",
+    "mypy": "2.4.1",
+    "python-osc": "1.10.3",
+    "mcp": "1.30.0",
+    "python": "3.12.14"
+  }
+}

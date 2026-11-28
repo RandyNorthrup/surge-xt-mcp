@@ -12,18 +12,21 @@ jobs:
   test:
     name: py${{ matrix.python }} / ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         python: ["3.11", "3.12", "3.13"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@681c641aba71e4a1c380be3ab5e12ad51f415867 # v7.1.6
         with:
           python-version: ${{ matrix.python }}
       - name: Install
-        run: uv sync --extra dev
+        run: uv sync --locked --extra dev
       - name: Lint
         run: uv run ruff check src tests
       - name: Format check
@@ -33,4 +36,6 @@ jobs:
       - name: Test
         run: uv run pytest
       - name: Audit dependencies
-        run: uv run --with pip-audit pip-audit --skip-editable || true
+        run: |
+          uv export --locked --no-dev --no-emit-project --format requirements-txt -o audit-requirements.txt
+          uvx pip-audit --no-deps --disable-pip -r audit-requirements.txt

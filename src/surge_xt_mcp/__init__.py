@@ -1,4 +1,6 @@
 """Surge XT MCP server: AI sound design and live control for Surge XT."""
 
-__version__ = "0.1.0b2"
+from importlib.metadata import version
+
+__version__ = version("surge-xt-mcp")
 __all__ = ["__version__"]

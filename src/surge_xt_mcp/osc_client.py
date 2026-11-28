@@ -1,33 +1,17 @@
 """OSC bridge to a running Surge XT instance.
 
-Protocol facts (verified against Surge XT source, ``OpenSoundControl.cpp``):
-
-- Surge XT listens for OSC input on UDP 53280 by default and sends replies
-  to 127.0.0.1:53281. Enable both directions in Surge XT via
-  Menu -> OSC Settings (turn on OSC In and OSC Out).
-- Every synthesis parameter lives under ``/param/...`` and takes a single
-  normalized float (0.0-1.0). Query any parameter by prefixing the address
-  with ``/q`` (for example ``/q/param/filter_1/cutoff``); Surge XT replies
-  with the value, a display string, and ``/doc/...`` documentation messages.
-- ``/q/all_params`` and ``/q/all_mods`` dump the full live catalog.
-- Notes use ``/mnote`` (MIDI note number, velocity) and ``/fnote``
-  (frequency Hz, velocity), all as floats. ``/allnotesoff`` silences notes.
-- Patches use ``/patch/load`` (absolute path without extension),
-  ``/patch/load_user`` (path relative to the user patch folder),
-  ``/patch/save``, ``/patch/save_user``, ``/patch/random``, ``/patch/incr``
-  and ``/patch/decr``. Query ``/q/patch`` returns the current patch path.
-- Modulation uses ``/mod/[a|b/]<source>[/index]`` with arguments
-  (target OSC address string, depth float).
+Queries share a single reply port. Only the active query collects matching messages.
 """
 
 from __future__ import annotations
 
+import socket
 import threading
 import time
 from dataclasses import dataclass, field
 
 from pythonosc.dispatcher import Dispatcher
-from pythonosc.osc_server import ThreadingOSCUDPServer
+from pythonosc.osc_server import BlockingOSCUDPServer
 from pythonosc.udp_client import SimpleUDPClient
 
 from surge_xt_mcp.config import ServerConfig
@@ -59,21 +43,41 @@ class QueryResult:
                 return str(reply.args[0])
         return None
 
+    def values(self) -> tuple[object, ...]:
+        if self.ok:
+            for reply in self.replies:
+                if reply.address == self.address:
+                    return reply.args
+        return ()
+
     def first_float(self) -> float | None:
-        for reply in self.replies:
-            for arg in reply.args:
-                if isinstance(arg, float):
-                    return arg
-                if isinstance(arg, int):
-                    return float(arg)
+        for arg in self.values():
+            if isinstance(arg, (int, float)):
+                return float(arg)
         return None
 
     def first_string(self) -> str | None:
-        for reply in self.replies:
-            for arg in reply.args:
-                if isinstance(arg, str) and arg:
-                    return arg
-        return None
+        return next((arg for arg in self.values() if isinstance(arg, str) and arg), None)
+
+
+_BULK_LIMIT = 8192
+_RECEIVE_BUFFER_BYTES = 4 * 1024 * 1024
+_QUIET_SECONDS = 0.075
+_BULK_QUIET_SECONDS = 0.25
+
+
+def _matches(target: str, address: str) -> bool:
+    if address in (target, "/error"):
+        return True
+    if target == "/all_params":
+        return address.startswith(("/param/", "/doc/param/"))
+    if target == "/all_mods":
+        return address.startswith("/mod/")
+    if target.startswith("/param/"):
+        return address in (f"/doc{target}", f"/doc{target}/ext") or (
+            address.startswith(target + "/") and address.endswith("+")
+        )
+    return False
 
 
 class SurgeOscClient:
@@ -81,82 +85,100 @@ class SurgeOscClient:
 
     def __init__(self, config: ServerConfig) -> None:
         self._config = config
-        self._sender = SimpleUDPClient(config.osc_host, config.osc_send_port)
-        self._inbox: list[OscReply] = []
-        self._lock = threading.Lock()
-        self._event = threading.Event()
-        self._server: ThreadingOSCUDPServer | None = None
+        self._peer = socket.gethostbyname(config.osc_host)
+        self._sender = SimpleUDPClient(self._peer, config.osc_send_port)
+        self._condition = threading.Condition()
+        self._query_lock = threading.Lock()
+        self._active: QueryResult | None = None
+        self._last_reply = 0.0
+        self._server: BlockingOSCUDPServer | None = None
         self._thread: threading.Thread | None = None
         self._listen_error: str | None = None
-        self._start_listener()
+        dispatcher = Dispatcher(strict_timing=False)
+        dispatcher.set_default_handler(self._on_message, needs_reply_address=True)
+        try:
+            self._server = BlockingOSCUDPServer(
+                (config.osc_listen_host, config.osc_recv_port), dispatcher
+            )
+            self._server.socket.setsockopt(
+                socket.SOL_SOCKET, socket.SO_RCVBUF, _RECEIVE_BUFFER_BYTES
+            )
+        except OSError as exc:
+            if self._server is not None:
+                self._server.server_close()
+                self._server = None
+            self._listen_error = (
+                f"Could not bind OSC reply port {config.osc_recv_port}: {exc}. "
+                "Free the port or configure SURGE_OSC_LISTEN_HOST and SURGE_OSC_RECV_PORT."
+            )
+            return
+        self._thread = threading.Thread(
+            target=self._server.serve_forever,
+            kwargs={"poll_interval": 0.05},
+            name="surge-osc-recv",
+            daemon=True,
+        )
+        self._thread.start()
 
     @property
     def listen_error(self) -> str | None:
         return self._listen_error
 
-    def _start_listener(self) -> None:
-        dispatcher = Dispatcher()
-        dispatcher.set_default_handler(self._on_message)
-        try:
-            self._server = ThreadingOSCUDPServer(
-                ("127.0.0.1", self._config.osc_recv_port), dispatcher
-            )
-        except OSError as exc:
-            self._listen_error = (
-                f"Could not bind OSC reply port {self._config.osc_recv_port}: {exc}. "
-                "Queries will time out; sends still work. Free the port or set "
-                "SURGE_OSC_RECV_PORT to match Surge XT OSC Out."
-            )
+    def _on_message(self, peer: tuple[str, int], address: str, *args: object) -> None:
+        if peer[0] != self._peer:
             return
-        self._thread = threading.Thread(
-            target=self._server.serve_forever, name="surge-osc-recv", daemon=True
-        )
-        self._thread.start()
-
-    def _on_message(self, address: str, *args: object) -> None:
-        with self._lock:
-            self._inbox.append(OscReply(address=address, args=tuple(args)))
-        self._event.set()
+        with self._condition:
+            active = self._active
+            if active is None or not _matches(active.address, address):
+                return
+            if len(active.replies) == _BULK_LIMIT:
+                active.replies.append(
+                    OscReply("/error", ("OSC reply limit exceeded. Retry the query.",))
+                )
+            elif len(active.replies) < _BULK_LIMIT:
+                active.replies.append(OscReply(address, args))
+            self._last_reply = time.monotonic()
+            self._condition.notify()
 
     def close(self) -> None:
-        if self._server is not None:
-            self._server.shutdown()
-            self._server.server_close()
-            self._server = None
+        with self._query_lock:
+            if self._server is not None:
+                self._server.shutdown()
+                self._server.server_close()
+                self._server = None
+            self._sender.close()
+            self._listen_error = "OSC client closed."
 
     def send(self, address: str, *args: float | str | int) -> None:
-        """Send a fire-and-forget OSC message. Numeric note args must be floats."""
-        payload: list[float | str | int] = list(args)
-        self._sender.send_message(address, payload if len(payload) != 1 else payload[0])
+        """Send one OSC datagram. A successful send does not acknowledge delivery."""
+        self._sender.send_message(address, list(args))
 
-    def query(self, address: str, timeout: float | None = None) -> QueryResult:
-        """Send ``/q<address>`` and collect Surge XT replies for a short window."""
-        wait = self._config.osc_timeout if timeout is None else timeout
-        query_address = address if address.startswith("/q/") else f"/q{address}"
-        with self._lock:
-            self._inbox.clear()
-        self._event.clear()
-        self.send(query_address)
-        deadline = time.monotonic() + wait
-        # Surge answers parameter queries with up to 4 messages (value, ext,
-        # doc, ext-doc). Collect until the window closes or replies settle.
-        settle_after = 0.35
-        last_count = 0
-        last_change = time.monotonic()
-        while time.monotonic() < deadline:
-            remaining = deadline - time.monotonic()
-            self._event.wait(timeout=min(0.1, max(0.0, remaining)))
-            with self._lock:
-                count = len(self._inbox)
-            if count != last_count:
-                last_count = count
-                last_change = time.monotonic()
-            if count > 0 and (time.monotonic() - last_change) > settle_after:
-                break
-        with self._lock:
-            replies = list(self._inbox)
-        return QueryResult(address=address, replies=replies)
+    def query(
+        self, address: str, timeout: float | None = None, *, args: tuple[str | float, ...] = ()
+    ) -> QueryResult:
+        """Serialize requests and collect only matching replies until quiet or deadline."""
+        target = address.removeprefix("/q") if address.startswith("/q/") else address
+        result = QueryResult(target)
+        quiet = _BULK_QUIET_SECONDS if target in ("/all_params", "/all_mods") else _QUIET_SECONDS
+        with self._query_lock, self._condition:
+            if self.listen_error:
+                result.replies.append(OscReply("/error", (self.listen_error,)))
+                return result
+            self._active = result
+            try:
+                self.send(f"/q{target}", *args)
+                deadline = time.monotonic() + (
+                    self._config.osc_timeout if timeout is None else timeout
+                )
+                while True:
+                    end = min(deadline, self._last_reply + quiet) if result.replies else deadline
+                    remaining = end - time.monotonic()
+                    if remaining <= 0 or len(result.replies) > _BULK_LIMIT:
+                        break
+                    self._condition.wait(remaining)
+            finally:
+                self._active = None
+        return result
 
     def ping(self) -> QueryResult:
-        """Liveness probe: ask Surge XT for its current patch path."""
-        return self.query("/patch", timeout=self._config.osc_timeout)
+        return self.query("/patch")

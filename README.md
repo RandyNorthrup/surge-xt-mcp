@@ -8,21 +8,21 @@
   <img src="https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white" alt="Python 3.11+">
   <img src="https://img.shields.io/badge/MCP-stdio%20%2B%20HTTP-6E56CF" alt="MCP transports">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License"></a>
-  <img src="https://img.shields.io/badge/status-beta%20v0.1.0-orange" alt="Beta v0.1.0">
+  <img src="https://img.shields.io/badge/checkout-v0.2.0rc1-orange" alt="Checkout version 0.2.0rc1">
 </p>
 
 <p align="center"><strong>Describe a sound in plain English. Hear it in Surge XT seconds later.</strong></p>
 
-Surge XT MCP is a professional [Model Context Protocol](https://modelcontextprotocol.io/) server that gives AI assistants (Claude, Cursor, and any MCP client) deep, live control of [Surge XT](https://surge-synthesizer.github.io/), the free open-source hybrid synthesizer. It speaks Surge XT's native Open Sound Control (OSC) protocol, so every move happens in your running synth — in the standalone app or inside your DAW — with float precision, full parameter readback in real units (Hz, seconds, percent), patch browsing across the ~3,000-patch factory library, and an inspectable sound-design recipe engine.
+Surge XT MCP is a professional [Model Context Protocol](https://modelcontextprotocol.io/) server that gives AI assistants (Claude, Cursor, and any MCP client) deep, live control of [Surge XT](https://surge-synthesizer.github.io/), the free open-source hybrid synthesizer. It speaks Surge XT's native Open Sound Control (OSC) protocol, so every move happens in your running synth — in the standalone app or inside your DAW — with float precision, full parameter readback in real units (Hz, seconds, percent), patch browsing across the installed factory and third-party libraries, and an inspectable sound-design recipe engine.
 
-> **Beta (v0.1.0).** The live OSC workflow is the supported path and works with the standard Surge XT installer. Offline WAV rendering activates automatically when the optional `surgepy` bindings are present. See the [roadmap](#roadmap) for what is next.
+> **Current checkout** includes 38 tools. Live control works with the standard Surge XT installer. WAV rendering requires compatible `surgepy` bindings and NumPy. The published beta has a smaller tool set. [Verification results](docs/verification/results.md)
 
 ## Highlights
 
 - **Sound design in words** — `design_sound` turns "dark punchy reese bass" or "wide evolving cinematic pad" into an inspectable recipe (address, value, reason for every move). Review it, tweak it, then `apply_recipe`.
 - **Total live control** — friendly controls (`set_filter`, `set_envelope`, macros, wavetable cycling, modulation routing) plus a raw `/param/...` escape hatch for Surge XT's full parameter set.
 - **Hear every decision** — `play_note`, `play_chord`, and `play_melody` audition over OSC; `get_parameter` reads back Surge XT's own display strings.
-- **Whole library at your fingertips** — browse, search, load, step, randomize, and save patches across factory, third-party, and user libraries. Works offline for browsing.
+- **Whole library at your fingertips** — browse, search, load, step, randomize, and save patches across factory, third-party, and user libraries. Search results have stable ordering and pagination. Works offline for browsing.
 - **Honest offline rendering** — `render_preview` renders WAV headlessly when `surgepy` is installed and explains exactly how to enable it when it is not. It never fakes audio.
 - **Zero-friction install** — one `uvx` command in your MCP client config. No C++ build, no DAW project changes.
 
@@ -52,22 +52,13 @@ Keep Surge XT open while using live tools. Full diagnosis is built in: ask your 
 }
 ```
 
-**Claude Code:**
+For this checkout, set the MCP command to the absolute path of its installed `surge-xt-mcp` executable. On Windows it lives in `.venv/Scripts`. On macOS and Linux it lives in `.venv/bin`. Add `--osc-send-port` and `--osc-recv-port` to the arguments when Surge uses custom ports. [Claude Desktop and Cursor examples](examples/)
 
-```bash
-claude mcp add surge-xt -- uvx --from git+https://github.com/RandyNorthrup/surge-xt-mcp surge-xt-mcp
+From the checkout, install test and optional rendering dependencies with `uv sync --locked --extra dev --extra render`. NumPy comes with the render extra. Install compatible Surge Python bindings separately for native WAV output. Check the active configuration before connecting an MCP client. The following example uses ports 48000/48001. Use the ports shown in your synth. The command exits with status 1 if the round trip fails.
+
+```console
+uv run surge-xt-mcp --doctor --osc-send-port 48000 --osc-recv-port 48001
 ```
-
-**Local checkout (developers):**
-
-```bash
-git clone https://github.com/RandyNorthrup/surge-xt-mcp.git
-cd surge-xt-mcp
-uv sync --extra dev
-uv run surge-xt-mcp
-```
-
-Copy-ready configs for Claude Desktop, Cursor, VS Code, and HTTP mode live in [`examples/`](examples/).
 
 ### 3. Try it
 
@@ -75,31 +66,39 @@ Copy-ready configs for Claude Desktop, Cursor, VS Code, and HTTP mode live in [`
 
 ## Tools
 
-| Tool | What it does |
+| Workflow | Tools |
 | --- | --- |
-| `surge_status` | Connection, current patch, render availability |
-| `surge_doctor` | Full install/OSC diagnosis with setup steps |
-| `list_patch_categories`, `list_patches` | Browse ~3,000 factory + user patches (offline OK) |
-| `load_patch`, `save_patch`, `random_patch`, `next_patch` | Patch management over OSC |
-| `list_parameters`, `get_parameter`, `set_parameter` | Curated catalog + raw `/param/...` access, real-unit readback |
-| `set_filter`, `set_envelope`, `set_macro`, `cycle_wavetable` | Fast sound-shaping moves |
-| `set_modulation` | Route LFOs/envelopes/macros onto any parameter |
-| `design_sound`, `apply_recipe` | English → inspectable recipe → live sound |
-| `play_note`, `play_chord`, `play_melody`, `stop_notes` | Auditioning over OSC |
-| `render_preview` | Headless WAV render (optional `surgepy`) |
+| Diagnose OSC and installed libraries | `surge_status`, `surge_doctor` |
+| Browse offline and load, step, randomize or save | `list_patch_categories`, `list_patches`, `load_patch`, `next_patch`, `random_patch`, `save_patch` |
+| Find controls and inspect their values | `list_parameters` (curated, offline), `discover_parameters` (live, searchable, paginated), `get_parameter` |
+| Edit controls and capture values for A/B comparison | `set_parameter`, `set_parameter_option`, `capture_parameters`, `set_filter`, `set_envelope`, `set_macro` |
+| Inspect and edit effects and modulation | `list_effects`, `set_effect`, `list_modulations`, `set_modulation` |
+| Select oscillator wavetables | `get_wavetable`, `set_wavetable`, `cycle_wavetable` |
+| Browse scales, load tunings and read the active mapping | `list_tunings`, `load_tuning`, `get_tuning` |
+| Design and apply a sound | `design_sound`, `apply_recipe` |
+| Audition notes and chords, including microtonal pitches | `play_note`, `play_chord`, `play_melody`, `play_frequency`, `stop_notes` |
+| Perform with MIDI controllers, bend and pressure | `send_midi_cc`, `pitch_bend`, `send_aftertouch` |
+| Render a stereo WAV from a saved patch | `render_preview` |
 
-Plus resources (`surge://guide`, `surge://parameters`) and prompts (`design_a_sound`, `explain_current_patch`) for guided sessions.
+For example, ask your client to capture filter cutoff and macro 1, add a Spring Reverb to scene A slot 1, then search `discover_parameters` with prefix `/param/fx/a/1/` for the effect's controls. To restore the captured controls, pass the returned steps to `apply_recipe`. Save the full patch to capture effects, routes and settings together. Saving over an existing FXP requires `overwrite=true`.
+
+Float controls use normalized values from 0 to 1. Integer controls take raw indices and switches take 0 or 1. Readback includes the value and display text reported by Surge. Performance tools report `delivery: "sent"` because OSC provides no audio receipt. `stop_notes` can interrupt an active MCP audition. For an immediate sound cutoff use `immediate=true`.
+
+Prompts include `design_a_sound` and `explain_current_patch`. Resources include `surge://guide` and `surge://parameters`.
 
 ## Configuration
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `SURGE_OSC_HOST` | `127.0.0.1` | Surge XT host |
+| `SURGE_OSC_LISTEN_HOST` | `127.0.0.1` | Local IPv4 reply interface. For LAN control choose the LAN IP and point Surge OSC Out there. |
 | `SURGE_OSC_SEND_PORT` | `53280` | Surge XT OSC In port |
 | `SURGE_OSC_RECV_PORT` | `53281` | Surge XT OSC Out port (replies) |
 | `SURGE_OSC_TIMEOUT` | `2.0` | Query timeout in seconds |
+| `SURGE_DATA_DIR` / `SURGE_USER_PATCH_DIR` | Platform defaults | Factory data root and user Patches directory for portable or redirected installs |
 | `SURGE_PATCH_DIRS` | — | Extra patch folders (path-list separated) |
 | `MCP_TRANSPORT` | `stdio` | `stdio` or `http` (Streamable HTTP) |
+| `MCP_HTTP_PUBLIC_HOST` | — | Additional hostname accepted from an HTTP client or reverse proxy |
 | `MCP_HTTP_HOST` / `MCP_HTTP_PORT` | `127.0.0.1` / `8000` | HTTP bind |
 
 See [`.env.example`](.env.example). Protocol details are in [`docs/OSC.md`](docs/OSC.md); design decisions are in [`PLAN.md`](PLAN.md) and [`PROJECT_BRIEF.md`](PROJECT_BRIEF.md).
@@ -118,7 +117,7 @@ surge-xt-mcp (Python, FastMCP)
    `-- optional surgepy engine -> WAV renders
 ```
 
-Surge XT parameter values travel as normalized floats (0.0–1.0). The server always offers Surge XT's display string alongside, so agents reason in Hz and seconds instead of guessing.
+Native WAV rendering runs in a child process so library console output cannot interrupt an MCP stdio session. The destination file is replaced after rendering succeeds. Results include sample rate, peak, RMS and a silence flag.
 
 ## Development
 
@@ -131,13 +130,11 @@ uv run mypy
 uv run surge-xt-mcp
 ```
 
-Test with the MCP Inspector: `npx @modelcontextprotocol/inspector uv run surge-xt-mcp`. The OSC test suite runs against a fake Surge XT, so no synth is needed in CI. Live verification steps are in [`docs/OSC.md`](docs/OSC.md).
+The default suite uses real UDP sockets and MCP clients on stdio and Streamable HTTP. The opt-in integration test changes patches, tuning and performance controls on a disposable Surge XT instance. Set `SURGE_TEST_DISPOSABLE=1`, `SURGE_OSC_SEND_PORT` and `SURGE_OSC_RECV_PORT` for that process. Add `SURGE_TEST_RENDER=1` to require a native render. [Test procedure and results](docs/verification/results.md)
 
 ## Roadmap
 
-- v0.1.x: harden curated parameter map against live `/q/all_params` discovery; FX-chain helpers.
-- v0.2: full live catalog sync, modulation inspection, tuning control.
-- Later: PyPI release (`uvx surge-xt-mcp`), preset exchange format, DAW transport helpers.
+The next distribution milestone covers versioned packaging and PyPI publication. [Delivery plan](PLAN.md)
 
 ## Contributing and license
 

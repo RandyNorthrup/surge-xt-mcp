@@ -1,15 +1,20 @@
 """OSC round-trip against a fake Surge XT, plus MCP tool registry checks."""
 
+import asyncio
+import concurrent.futures
 import socket
 import threading
+from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 from pythonosc.dispatcher import Dispatcher
 from pythonosc.osc_server import ThreadingOSCUDPServer
 from pythonosc.udp_client import SimpleUDPClient
 
+from surge_xt_mcp import server
 from surge_xt_mcp.config import ServerConfig
-from surge_xt_mcp.osc_client import SurgeOscClient
+from surge_xt_mcp.osc_client import OscReply, QueryResult, SurgeOscClient
 from surge_xt_mcp.render import render_notes, render_status
 
 
@@ -25,6 +30,9 @@ class FakeSurge:
     def __init__(self) -> None:
         self.in_port = _free_port()
         self.out_port = _free_port()
+        self.reply = SimpleUDPClient("127.0.0.1", self.out_port)
+        self.note_on = threading.Event()
+        self.note_off = threading.Event()
         self.received: list[tuple[str, tuple[object, ...]]] = []
         dispatcher = Dispatcher()
         dispatcher.set_default_handler(self._handle)
@@ -33,11 +41,27 @@ class FakeSurge:
 
     def _handle(self, address: str, *args: object) -> None:
         self.received.append((address, tuple(args)))
-        reply = SimpleUDPClient("127.0.0.1", self.out_port)
-        if address == "/q/patch":
+        reply = self.reply
+        if address == "/mnote/rel":
+            self.note_off.set()
+        if address == "/mnote":
+            self.note_on.set()
+        if address == "/q/all_params":
+            reply.send_message("/doc/param/fx/a/1/type", ["Type", "int", "0", "55"])
+            reply.send_message("/param/fx/a/1/type", [1.0, "Delay"])
+            reply.send_message("/param/macro/1", [0.2, "Macro"])
+        elif address == "/q/all_mods":
+            reply.send_message("/mod/mute/a/vlfo_1", ["/param/a/filter/1/cutoff", 1.0])
+            reply.send_message("/mod/a/vlfo_1", ["/param/a/filter/1/cutoff", -0.5])
+        elif address == "/q/param/unsupported":
+            reply.send_message("/error", "No parameter with this address")
+        elif address == "/q/param/only-doc":
+            reply.send_message("/doc/param/only-doc", ["Value", "int", 0, 5])
+        elif address == "/q/patch":
             reply.send_message("/patch", "Factory/Test Patch")
         elif address.startswith("/q/param/"):
             target = address[2:]
+            reply.send_message("/param/unrelated", [0.99, "Wrong"])
             reply.send_message(target, [0.42, "1.20 kHz"])
             reply.send_message(f"/doc{target}", ["Cutoff", "float", "-60", "70"])
 
@@ -47,6 +71,7 @@ class FakeSurge:
     def stop(self) -> None:
         self._server.shutdown()
         self._server.server_close()
+        self.reply.close()
 
 
 def test_osc_query_roundtrip() -> None:
@@ -63,6 +88,7 @@ def test_osc_query_roundtrip() -> None:
         assert param.ok
         assert param.first_float() == pytest.approx(0.42)
         osc.send("/mnote", float(60), float(100))
+        assert fake.note_on.wait(1)
     finally:
         osc.close()
         fake.stop()
@@ -88,19 +114,39 @@ def test_verify_after_write(monkeypatch) -> None:  # type: ignore[no-untyped-def
     ok, observed, _display = server._verify("/param/macro/1", 0.42, "float")
     assert ok and observed == 0.42
 
-    monkeypatch.setattr(server, "_client", FakeClient(0.0))
+    monkeypatch.setattr(server, "_client", FakeClient(0.415))
     monkeypatch.setattr(server, "_VERIFY_DEADLINE_S", 0.2)
     stale_ok, stale_observed, _ = server._verify("/param/macro/1", 0.42, "float")
-    assert not stale_ok and stale_observed == 0.0
+    assert not stale_ok and stale_observed == 0.415
 
 
-def test_render_unavailable_is_honest() -> None:
-    status = render_status()
-    # In CI surgepy is absent; the tool must say so, never fake audio.
-    if not status["available"]:
-        result = render_notes([60], output_path="unused.wav")
-        assert result["rendered"] is False
-        assert "surgepy" in str(result["reason"])
+def test_render_unavailable_is_honest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from surge_xt_mcp import render
+
+    monkeypatch.setattr(render.importlib.util, "find_spec", lambda _: None)
+    assert render_status()["available"] is False
+    dest = tmp_path / "unused.wav"
+    result = render_notes([60], output_path=str(dest))
+    assert result["rendered"] is False and "surgepy" in str(result["reason"])
+    assert not dest.exists()
+
+
+def test_render_worker_failure_preserves_existing_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subprocess
+
+    from surge_xt_mcp import render
+
+    monkeypatch.setattr(render, "render_status", lambda: {"available": True})
+    monkeypatch.setattr(
+        render.subprocess, "run", lambda *a, **kw: subprocess.CompletedProcess([], 9)
+    )
+    dest = tmp_path / "preview.wav"
+    dest.write_bytes(b"previous render")
+    result = render_notes([60], output_path=str(dest))
+    assert not result["ok"] and "9" in str(result["reason"])
+    assert dest.read_bytes() == b"previous render"
 
 
 async def test_mcp_tool_registry() -> None:
@@ -125,3 +171,206 @@ async def test_mcp_tool_registry() -> None:
     }
     assert expected.issubset(names)
     assert len(names) >= 18
+
+
+@pytest.fixture
+def peer(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeSurge]:
+    fake = FakeSurge()
+    fake.start()
+    config = ServerConfig(osc_send_port=fake.in_port, osc_recv_port=fake.out_port, osc_timeout=0.45)
+    osc = SurgeOscClient(config)
+    monkeypatch.setattr(server, "_client", osc)
+    monkeypatch.setattr(server, "_config", config)
+    try:
+        yield fake
+    finally:
+        osc.close()
+        fake.stop()
+
+
+def test_interleaved_queries_ignore_unrelated_values(peer: FakeSurge) -> None:
+    osc = server.client()
+    with concurrent.futures.ThreadPoolExecutor(2) as pool:
+        patch = pool.submit(osc.ping)
+        param = pool.submit(osc.query, "/param/a/filter/1/cutoff")
+        assert patch.result().first_string() == "Factory/Test Patch"
+        assert param.result().first_float() == pytest.approx(0.42)
+    assert osc.query("/param/only-doc").first_float() is None
+    assert not osc.query("/no-reply", timeout=0.06).ok
+    assert server.set_parameter("/param/unsupported", 0.5)["ok"] is False
+    assert all(a != "/param/unsupported" for a, _ in peer.received)
+
+
+def test_live_catalog_fx_and_routes(peer: FakeSurge) -> None:
+    first = server.discover_parameters(limit=1)
+    assert first["observed"] == 2 and first["next_offset"] == 1
+    assert first["parameters"][0]["kind"] == "int"
+    assert server.discover_parameters(offset=1)["parameters"][0]["address"] == "/param/macro/1"
+    assert server.discover_parameters(search="unheard")["count"] == 0
+    assert server.list_effects()["slots"][0]["display"] == "Delay"
+    assert server.list_modulations()["routes"] == [
+        {"source": "a/vlfo_1", "target": "/param/a/filter/1/cutoff", "muted": True, "depth": -0.5}
+    ]
+
+
+def test_disconnected_reads_and_stale_saves(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    osc = SurgeOscClient(
+        ServerConfig(osc_send_port=_free_port(), osc_recv_port=_free_port(), osc_timeout=0.05)
+    )
+    monkeypatch.setattr(server, "_client", osc)
+    monkeypatch.setattr(server, "_VERIFY_DEADLINE_S", 0.12)
+    try:
+        assert not server.surge_status()["connected"]
+        for read in (
+            server.discover_parameters,
+            server.list_effects,
+            server.list_modulations,
+            server.get_tuning,
+            server.get_wavetable,
+            server.random_patch,
+        ):
+            assert read()["ok"] is False
+        target = tmp_path / "saved.fxp"
+        header = bytearray(60)
+        header[:4], header[8:12], header[16:20], header[56:60] = (
+            b"CcnK",
+            b"FPCh",
+            b"cjs3",
+            (4).to_bytes(4, "big"),
+        )
+        target.write_bytes(header + b"sub3")
+        assert server.patches.saved_file_state(target) is not None
+        assert not server.save_patch(str(target), user=False, overwrite=True)["saved"]
+        assert not server.save_patch(str(target), user=False)["saved"]
+        assert target.read_bytes() == header + b"sub3"
+    finally:
+        osc.close()
+
+
+def test_documentation_cannot_confirm_parameter_value() -> None:
+    result = QueryResult(
+        "/param/x",
+        [OscReply("/doc/param/x", ("Cutoff", "float", 0, 1)), OscReply("/param/x/extend+", (1.0,))],
+    )
+    assert result.first_float() is None and result.first_string() is None
+
+
+@pytest.mark.parametrize(
+    ("fn", "args"),
+    [
+        ("set_filter", {"cutoff": 0.5, "resonance": 2.0}),
+        ("set_envelope", {"attack": 0.5, "release": -2}),
+        ("apply_recipe", {"steps": [{"address": "/param/macro/1"}]}),
+        ("apply_recipe", {"steps": []}),
+        ("set_filter", {"scene": "invalid", "cutoff": 0.3}),
+        ("set_envelope", {"section": "unknown", "attack": 0.5}),
+        ("capture_parameters", {"parameters": []}),
+        ("discover_parameters", {"limit": 0}),
+        ("set_effect", {"chain": "a", "slot": 1, "effect_type": "Unknown effect"}),
+        ("list_tunings", {"kind": "txt"}),
+        ("set_effect", {"chain": "bad", "slot": 1, "bypass": True}),
+        ("set_parameter_option", {"parameter": "macro_1", "option": "extend", "value": 2}),
+        ("set_modulation", {"source": "mw", "target": "macro_1", "depth": 0.5, "mute": True}),
+        ("set_wavetable", {"wavetable_id": -1}),
+        ("cycle_wavetable", {"direction": "sideways"}),
+        ("get_wavetable", {"scene": "c"}),
+        ("load_tuning", {"path": "missing.scl"}),
+        ("play_frequency", {"hz": 0}),
+        ("play_note", {"seconds": float("nan")}),
+        ("play_chord", {"notes": ["D4"] * 33}),
+        ("play_melody", {"notes": ["D4"] * 256, "note_seconds": -1}),
+        ("pitch_bend", {"value": 2}),
+        ("send_aftertouch", {"value": 128}),
+        ("send_midi_cc", {"controller": 1, "channel": 17, "value": 1}),
+    ],
+)
+def test_invalid_tools_send_nothing(
+    fn: str, args: dict[str, object], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unexpected_client() -> None:
+        pytest.fail("Invalid input must be rejected before accessing OSC")
+
+    monkeypatch.setattr(server, "client", unexpected_client)
+    assert getattr(server, fn)(**args)["ok"] is False
+
+
+def test_performance_packets_and_interrupt(peer: FakeSurge) -> None:
+    with concurrent.futures.ThreadPoolExecutor(1) as pool:
+        melody = pool.submit(server.play_melody, ["C4", "D4"], 2.0, 90)
+        assert peer.note_on.wait(1)
+        assert not server.play_note()["ok"]
+        assert server.stop_notes(immediate=True)["delivery"] == "sent"
+        assert melody.result(timeout=1)["stopped"]
+    assert server.send_midi_cc(64, 127, 16)["verified"] is False
+    assert server.pitch_bend(-1, 1)["delivery"] == "sent"
+    assert server.send_aftertouch(45, 2, "C4")["ok"]
+    assert server.send_aftertouch(11)["ok"]
+    assert server.play_frequency(440, 0.05)["ok"]
+    server.client().ping()
+    for packet in [
+        ("/mnote", (60.0, 90.0)),
+        ("/mnote/rel", (60.0, 0.0)),
+        ("/allsoundoff", ()),
+        ("/cc", (15.0, 64.0, 127.0)),
+        ("/pbend", (0.0, -1.0)),
+        ("/poly_at", (1.0, 60.0, 45.0)),
+        ("/chan_at", (0.0, 11.0)),
+        ("/fnote", (440.0, 90.0)),
+        ("/fnote/rel", (440.0, 0.0)),
+    ]:
+        assert packet in peer.received
+    assert ("/mnote", (62.0, 90.0)) not in peer.received
+
+
+def test_partial_recipe_send_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    class BrokenSender:
+        def send(self, address: str, *args: float) -> None:
+            if address.endswith("/2"):
+                raise OSError("transport closed")
+
+    monkeypatch.setattr(server, "_client", BrokenSender())
+    result = server.apply_recipe(
+        [{"address": "/param/macro/1", "value": 0.3}, {"address": "/param/macro/2", "value": 0.4}]
+    )
+    assert not result["ok"] and result["applied"] == [{"address": "/param/macro/1", "value": 0.3}]
+    assert "transport closed" in result["error"]
+
+
+async def test_cancelled_mcp_audition_releases_held_notes(peer: FakeSurge) -> None:
+    request = asyncio.create_task(
+        server.mcp.call_tool("play_melody", {"notes": ["C4", "D4"], "note_seconds": 5.0})
+    )
+    assert await asyncio.to_thread(peer.note_on.wait, 1.5)
+    request.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await request
+    assert await asyncio.to_thread(peer.note_off.wait, 1.0)
+    assert ("/mnote/rel", (60.0, 0.0)) in peer.received
+    assert ("/mnote", (62.0, 95.0)) not in peer.received
+
+
+def test_tuning_retries_only_readback(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = tmp_path / "Concert A.kbm"
+    path.touch()
+
+    class DelayedTuning:
+        def __init__(self) -> None:
+            self.calls = 0
+            self.sent: list[tuple[str, str]] = []
+
+        def query(self, address: str, timeout: float | None = None) -> QueryResult:
+            self.calls += 1
+            if self.calls == 2:
+                return QueryResult(address)
+            label = "(standard)" if self.calls == 1 else str(path.with_suffix(""))
+            return QueryResult(address, [OscReply(address, (label,))])
+
+        def send(self, address: str, value: str) -> None:
+            self.sent.append((address, value))
+
+    synth = DelayedTuning()
+    monkeypatch.setattr(server, "_client", synth)
+    assert server.load_tuning(str(path))["verified"]
+    assert synth.calls == 3 and synth.sent == [("/tuning/kbm", str(path.with_suffix("")))]

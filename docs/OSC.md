@@ -10,23 +10,24 @@ In Surge XT: **Menu → OSC Settings** — enable OSC In (default UDP **53280**)
 
 ## Messages used
 
-| Purpose | Address | Arguments |
-| --- | --- | --- |
-| Set parameter | `/param/...` | normalized float 0.0–1.0 |
-| Query parameter | `/q/param/...` | — (replies: value + display string + `/doc/...`) |
-| Full catalog | `/q/all_params`, `/q/all_mods` | — |
-| Current patch | `/q/patch` | — (replies `/patch` + path string) |
-| Load patch | `/patch/load` | absolute path without `.fxp` |
-| Load user patch | `/patch/load_user` | path relative to user patches, without `.fxp` |
-| Save patch | `/patch/save`, `/patch/save_user` | name/path without `.fxp` |
-| Browse | `/patch/random`, `/patch/incr`, `/patch/decr` | — |
-| Notes | `/mnote`, `/mnote/rel`, `/fnote` | float note/frequency, float velocity |
-| Silence | `/allnotesoff`, `/allsoundoff` | — |
-| Macros | `/param/macro/1` … `/param/macro/8` | normalized float |
-| Modulation | `/mod/[a\|b/]<source>[/index]` | target `/param/...` string, depth float |
-| Wavetable | `/wavetable/<a\|b>/osc/<1-3>/incr\|decr\|id` | id float for `id` |
+The implementation follows the [Surge XT 1.3.4 OSC dispatcher](https://github.com/surge-synthesizer/surge/blob/release_xt_1.3.4/src/surge-xt/osc/OpenSoundControl.cpp) and the [effect slot and type definitions](https://github.com/surge-synthesizer/surge/blob/release_xt_1.3.4/src/common/SurgeStorage.h).
 
-Extended parameter options append `+`, for example `/param/filter_1/cutoff/extend+`. Surge XT answers unknown addresses with an error message on OSC Out; this server surfaces that text instead of guessing.
+| Purpose | OSC address | Arguments or reply |
+| --- | --- | --- |
+| Read or set a control | `/q/param/...`, `/param/...` | Float parameters use normalized 0–1. Int and bool parameters take raw values as OSC floats. |
+| Discover parameters | `/q/all_params` | `/param/...` carries value and display. `/doc/param/...` carries name, kind and internal bounds. |
+| Parameter options | e.g. `/param/a/filter/1/cutoff/extend+` | Query the base parameter for supported options and their states. |
+| Effect slot type or bypass | `/param/fx/<a,b,send,global>/<1-4>/type` or `.../deactivate` | Type ID or bypass switch. Query slot controls after changing the type. |
+| Modulation matrix | `/q/all_mods` | Route depth and mute packets identify both source and target. An empty matrix sends no packets. |
+| Route depth or mute | `/mod/[mute/][a/b/]source[/index]` | Target address and signed depth, or 0/1 for the mute switch. Queries include the target. |
+| Patch operations | `/q/patch`, `/patch/load`, `/patch/save`, `/patch/random`, `/patch/incr`, `/patch/decr` | Load/save use absolute paths with the final `.fxp` removed. Path operations require files visible to the synth. Save verification needs shared filesystem access. |
+| Note on/release | `/mnote`, `/mnote/rel`, `/fnote`, `/fnote/rel` | MIDI note or frequency in Hz, plus velocity 0–127. |
+| Performance controls | `/cc`, `/pbend`, `/chan_at`, `/poly_at` | Float arguments. MCP channels 1–16 map to OSC channels 0–15. |
+| Silence | `/allnotesoff`, `/allsoundoff` | No arguments. |
+| Wavetable | `/wavetable/<a,b>/osc/<1-3>/id`, `.../incr`, `.../decr` | Query ID for the index and name. Setting an ID takes a float. |
+| Tuning | `/tuning/scl`, `/tuning/kbm` | Absolute file path without the matching extension. Prefix with `/q` to read the active label. |
+
+The listener accepts replies from the configured IPv4 synth host. It collects matching packets only while a query is active and serializes simultaneous queries on the shared reply port. Surge uses UDP without transaction IDs or a guaranteed count for bulk dumps. Discovery reports observed controls, and targeted edits compare readback against the requested value. Float readback uses a normalized tolerance of 0.0001, or 0.001 for smoothed macros. Integer and switch values must match exactly. Notes and MIDI controller changes have no acknowledgment.
 
 ## Live verification (manual, 2 minutes)
 

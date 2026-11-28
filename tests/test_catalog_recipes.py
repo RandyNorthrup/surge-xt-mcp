@@ -78,3 +78,10 @@ def test_note_names() -> None:
         recipes.note_name_to_midi("H2")
     with pytest.raises(ValueError):
         recipes.note_name_to_midi("999")
+
+
+@pytest.mark.parametrize("name", ["/mod/mw", "/param/", "/param/a filter", "/param/*"])
+def test_raw_address_requires_concrete_parameter(name: str) -> None:
+    assert catalog.resolve_address(name) is None
+    assert catalog.resolve_address("osc_pitch", scene="c") is None
+    assert catalog.resolve_address("osc_pitch", osc=4) is None

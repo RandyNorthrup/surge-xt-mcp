@@ -6,7 +6,7 @@ Product contract: [`PROJECT_BRIEF.md`](PROJECT_BRIEF.md). This file records arch
 
 - **Surge XT control surfaces** (Surge XT source + manual, fetched this session): full two-way OSC since 1.3.0. Defaults from `src/common/globals.h`: OSC In `53280`, OSC Out `53281`, out IP `127.0.0.1`. Dispatcher in `src/surge-xt/osc/OpenSoundControl.cpp` confirms: `/param/...` normalized floats with `/q` query prefix and `/doc/...` replies; `/q/all_params`, `/q/all_mods`; `/mnote`, `/fnote`, `/pbend`, `/cc`, `/ne`; `/allnotesoff`; `/patch/load|load_user|save|save_user|random|incr|decr` plus `/q/patch`; `/wavetable/<a|b>/osc/<1-3>/...`; `/mod/[mute/][a|b/]<source>[/index]` with (target-address, depth) args; extended options (`abs+`, `enable+`, `extend+`, `tempo_sync+`, `deform+`, portamento options).
 - **surgepy** (stubs in `src/surge-python/surgepy`): `createSurge(sampleRate)`, `loadPatch`, `playNote`, `releaseNote`, `process`, `getOutput`, `createMultiBlock`, `processMultiBlock`, `savePatch`. Not in the standard installer; built with `SURGE_BUILD_PYTHON_BINDINGS=ON`. Therefore optional, never required.
-- **Patch library** (verified on this machine): `C:\ProgramData\Surge XT\patches_factory` with 3,008 `.fxp` files across Basses/Brass/Chords/FX/Keys/Leads/MPE/Pads/Percussion/Plucks/Polysynths/Sequences/Splits/Templates/Tutorials; user patches under `Documents\Surge XT\Patches`. `.fxp` is a binary container with embedded XML — the server loads/saves through Surge XT itself rather than writing FXP bytes.
+- **Patch library** (verified on this machine): `C:\ProgramData\Surge XT\patches_factory` with bundled `.fxp` files across Basses/Brass/Chords/FX/Keys/Leads/MPE/Pads/Percussion/Plucks/Polysynths/Sequences/Splits/Templates/Tutorials; user patches under `Documents\Surge XT\Patches`. `.fxp` is a binary container with embedded XML — the server loads/saves through Surge XT itself rather than writing FXP bytes.
 - **MCP SDK:** official Python SDK (`mcp`, Tier 1) with FastMCP; `python-osc` (pure Python) for OSC; Pydantic validation. Transports: stdio default, Streamable HTTP optional. Tested with the MCP Inspector pattern and an in-process tool-registry test.
 - **Local toolchain:** Python 3.14 (project supports 3.11+), Node 24, uv 0.12, gh 2.87 authenticated as RandyNorthrup. Surge XT data dirs present on this machine.
 
@@ -22,7 +22,7 @@ Product contract: [`PROJECT_BRIEF.md`](PROJECT_BRIEF.md). This file records arch
 
 ## Milestones
 
-### M1 — Beta core (v0.1.0b0) — this delivery
+### M1 — Beta core (v0.1.0b0) — original beta
 
 - Scope: all modules above, 20+ tools, resources/prompts, tests, CI, README/banner/social assets, examples.
 - Acceptance: pytest green (catalog/recipes negative cases, temp-library scan, fake-Surge OSC round-trip, MCP registry ≥18 tools); ruff + mypy strict green; server lists tools via MCP client; README commands executed.
@@ -40,3 +40,606 @@ Product contract: [`PROJECT_BRIEF.md`](PROJECT_BRIEF.md). This file records arch
 ## Definition of done (per milestone)
 
 Tests + gates green in this session, docs match behavior, CHANGELOG updated, no placeholder production code, deferred gates named with owner and reason.
+
+## M2 acceptance and verification
+
+This checkout targets 0.2.0rc1. The installed Windows library contains 637 factory patches and 2,371 third-party patches. Verification covers standalone discovery, a disposable official CLI synth, native audio and both MCP transports. See [readiness](docs/verification/readiness.md) and [verification results](docs/verification/results.md).
+
+```quality-ledger
+{
+  "schema_version": 1,
+  "work": {
+    "id": "M2",
+    "title": "Production synth workflows",
+    "scope_revision": 3,
+    "brief": "PROJECT_BRIEF.md",
+    "brief_reason": null,
+    "rules": [
+      {"path": "AGENTS.md", "revision": "1"}
+    ],
+    "inputs": [
+      "pyproject.toml",
+      "uv.lock"
+    ],
+    "environment": {
+      "platform": "windows",
+      "tools": {
+        "pytest": "9.2.0",
+        "ruff": "0.17.6",
+        "mypy": "2.4.1",
+        "python-osc": "1.10.3",
+        "mcp": "1.30.0",
+        "python": "3.12.14"
+      }
+    }
+  },
+  "requirements": [
+    {
+      "id": "REQ-M2",
+      "statement": "Support reliable discovery, editing, performance, and persistence on the standard OSC engine alongside offline tools.",
+      "priority": "critical",
+      "acceptance": [
+        "AC-M2"
+      ],
+      "superseded_by": null
+    }
+  ],
+  "acceptance": [
+    {
+      "id": "AC-M2",
+      "requirement": "REQ-M2",
+      "given": "An MCP session, the installed synth or a controlled UDP peer, and a writable patch destination",
+      "when": "Users inspect or edit synth state, audition, and save or reload a patch",
+      "then": "Tools provide observed state or explicit delivery limits, reject invalid input and expose actionable failures.",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    }
+  ],
+  "tasks": [
+    {
+      "id": "TASK-M2",
+      "purpose": "Extend the existing synth workflows and verify them through MCP, UDP and filesystem checks.",
+      "acceptance": [
+        "AC-M2"
+      ],
+      "depends_on": [],
+      "changes": [
+        {"path": "src/surge_xt_mcp/osc_client.py", "action": "modify"},
+        {"path": "src/surge_xt_mcp/config.py", "action": "modify"},
+        {"path": "src/surge_xt_mcp/server.py", "action": "modify"},
+        {"path": "src/surge_xt_mcp/catalog.py", "action": "modify"},
+        {"path": "src/surge_xt_mcp/patches.py", "action": "modify"},
+        {"path": "src/surge_xt_mcp/render.py", "action": "modify"},
+        {"path": "tests/test_osc_and_server.py", "action": "modify"},
+        {"path": "tests/test_patches_config.py", "action": "modify"},
+        {"path": "tests/test_catalog_recipes.py", "action": "modify"},
+        {"path": ".github/workflows/ci.yml", "action": "modify"},
+        {"path": "README.md", "action": "modify"},
+        {"path": "docs/OSC.md", "action": "modify"},
+        {"path": "CHANGELOG.md", "action": "modify"},
+        {"path": ".env.example", "action": "modify"},
+        {"path": "tests/test_mcp_workflows.py", "action": "create"},
+        {"path": "src/surge_xt_mcp/__init__.py", "action": "modify"},
+        {"path": "pyproject.toml", "action": "modify"},
+        {"path": "uv.lock", "action": "modify"}
+      ],
+      "status": "verified",
+      "evidence": [
+        "TEST-M2-TUNING",
+        "DRILL-M2-TUNING"
+      ],
+      "blocker": null,
+      "superseded_by": null
+    }
+  ],
+  "evidence": [
+    {
+      "id": "REVIEW-M2",
+      "acceptance": [
+        "AC-M2"
+      ],
+      "kind": "readiness",
+      "status": "stale",
+      "command": [],
+      "method": "Read the source, baseline tests, product contract and the matching Surge release dispatcher. Checked live dump and empty modulation behavior.",
+      "environment": {
+        "platform": "windows",
+        "tools": {
+          "mcp": "1.30.0",
+          "mypy": "2.4.1",
+          "pytest": "9.2.0",
+          "python": "3.12.14",
+          "python-osc": "1.10.3",
+          "ruff": "0.17.6"
+        }
+      },
+      "exit_code": null,
+      "artifact": {"path": "docs/verification/readiness.md", "sha256": "1a2eb5b7176c0db4bd3720304a266cf2b26a7fdd7ba8b17d5aceb2d211319305"},
+      "inputs": [
+        {"path": "AGENTS.md", "sha256": "bdc6fd02d31f7c204f06791aa63bd6a44ee08c4c4b88f8e472975f2f48bdc711"},
+        {"path": "PROJECT_BRIEF.md", "sha256": "4f24dc498f03c632ec7737ec8a279cb1635c13756032af5f706d75b20e1bae48"},
+        {"path": "pyproject.toml", "sha256": "d9c5d330947d2234fcbc73f765b191fd075403fbadc30b76f2eb3dc9d15dfcf4"},
+        {"path": "uv.lock", "sha256": "88fc644046703bed0ba1430dfc4f7ae90c846226c6beda21d2b7d41ad983a374"}
+      ],
+      "scope_sha256": "0c690f2f6b3e599e06af023e72d477c7f8fadf7da5a0a1432dc256a114d52b7c",
+      "red": null,
+      "reason": "The packaging inputs changed. The current review covers dependency compatibility and isolated wheel verification."
+    },
+    {
+      "id": "REVIEW-M2-RC1",
+      "acceptance": [
+        "AC-M2"
+      ],
+      "kind": "readiness",
+      "status": "stale",
+      "command": [],
+      "method": "Reviewed package compatibility against python-osc 1.9.0 and the installed 1.10.3. Reviewed live data, query correlation, separate synth test targets and native render acceptance.",
+      "environment": {
+        "platform": "windows",
+        "tools": {
+          "mcp": "1.30.0",
+          "mypy": "2.4.1",
+          "pytest": "9.2.0",
+          "python": "3.12.14",
+          "python-osc": "1.10.3",
+          "ruff": "0.17.6"
+        }
+      },
+      "exit_code": null,
+      "artifact": {"path": "docs/verification/readiness.md", "sha256": "96f724e63dca19ebf167c7206ac5e2a3703a049049e144d7a1a9d1d6f536c942"},
+      "inputs": [
+        {"path": "AGENTS.md", "sha256": "bdc6fd02d31f7c204f06791aa63bd6a44ee08c4c4b88f8e472975f2f48bdc711"},
+        {"path": "PROJECT_BRIEF.md", "sha256": "aa82c75588525c64d475bac1d60a6461f9db6ceafa4d2673388e1eba19b3dd77"},
+        {"path": "pyproject.toml", "sha256": "cd67e858b3ae298cdf56a3243333c43c87815cff91efcb1c0e5b4e705b75c09b"},
+        {"path": "uv.lock", "sha256": "77692e935551793373232fb0fac557283d973f71fe0dec678833fbda70e009ac"}
+      ],
+      "scope_sha256": "87be41acbae34908acf9d85e69246dc15360c0d3b23705d04ccc3a25d9deb327",
+      "red": null,
+      "reason": "HTTP host configuration and SDK compatibility changed. Repeat readiness and the package, transport and stale-save checks."
+    },
+    {
+      "id": "TEST-M2-RC1",
+      "acceptance": [
+        "AC-M2"
+      ],
+      "kind": "behavior",
+      "status": "stale",
+      "command": [
+        "uv",
+        "run",
+        "pytest",
+        "--tb=short"
+      ],
+      "method": "Ran the full suite using an installed wheel as the MCP server, both transports, a disposable Surge XT CLI instance, and the real native renderer. Inspected the saved patch and decoded the resulting WAV.",
+      "environment": {
+        "platform": "windows",
+        "tools": {
+          "mcp": "1.30.0",
+          "mypy": "2.4.1",
+          "pytest": "9.2.0",
+          "python": "3.12.14",
+          "python-osc": "1.10.3",
+          "ruff": "0.17.6"
+        }
+      },
+      "exit_code": 0,
+      "artifact": {"path": "docs/verification/results.md", "sha256": "c243f774e08fba782e8eaadb6189e8402888270f99ee0206be43749afe48298a"},
+      "inputs": [
+        {"path": ".env.example", "sha256": "47d1212dd6d704abb91d0de594b2578ce5963d54308f66ff68b5dddd47dc8a97"},
+        {"path": ".github/workflows/ci.yml", "sha256": "106208580d4340b6e303fe4bb37c0c99c30c8c4b7ef996bcb358197052992cb6"},
+        {"path": "AGENTS.md", "sha256": "bdc6fd02d31f7c204f06791aa63bd6a44ee08c4c4b88f8e472975f2f48bdc711"},
+        {"path": "CHANGELOG.md", "sha256": "1877ddadd37dc2c383fb3ec0616e35089d4bf6dee706145ca8f160f1f3bb97f2"},
+        {"path": "PROJECT_BRIEF.md", "sha256": "aa82c75588525c64d475bac1d60a6461f9db6ceafa4d2673388e1eba19b3dd77"},
+        {"path": "README.md", "sha256": "4ba486a80d252694f7576eda938e2fadd0354ef3a6729f2cb84afe3d593405a5"},
+        {"path": "docs/OSC.md", "sha256": "8bb0f165b48c53a7223ffe260123521e29fa72a624f30c49c0aaaca139c9316a"},
+        {"path": "pyproject.toml", "sha256": "cd67e858b3ae298cdf56a3243333c43c87815cff91efcb1c0e5b4e705b75c09b"},
+        {"path": "src/surge_xt_mcp/__init__.py", "sha256": "a30ed46e1e7b8b01cf1901b1ee2ff4c1b8d727d94dee147fbb1da3a62e797315"},
+        {"path": "src/surge_xt_mcp/catalog.py", "sha256": "f89226b0ba29132aa9c69788b975a37110bdddcaad455a5ad617060239186454"},
+        {"path": "src/surge_xt_mcp/config.py", "sha256": "0eb06e1f36efbf53f1df83709fedef76af78f1c3ab47d9f215dd8465b5b6bc52"},
+        {"path": "src/surge_xt_mcp/osc_client.py", "sha256": "4c62a00a5e1e5f5c92278641ec4904557a362aff67f77cec1e3411cab5d6a7a2"},
+        {"path": "src/surge_xt_mcp/patches.py", "sha256": "ddb5bd7c2e911ca7e805fb1fc38cf127a403d2fc41c78a543094833327daabb3"},
+        {"path": "src/surge_xt_mcp/render.py", "sha256": "4dd7d51b223990a071a804484f844642609c02cd58f295103de43ba5e854929c"},
+        {"path": "src/surge_xt_mcp/server.py", "sha256": "ceb860f8141df70c3c6177f329b5d7e46919a3eaaff671bff87d243d25952583"},
+        {"path": "tests/test_catalog_recipes.py", "sha256": "1af6dd9c7142e771d640034cb4173711c0770426c6a8eee254ec699e0366d288"},
+        {"path": "tests/test_mcp_workflows.py", "sha256": "6b838a25ae6760594263074121c4e4f66c499179598b66d33e83e86d2b0efa13"},
+        {"path": "tests/test_osc_and_server.py", "sha256": "95ccac2d45c3e15e6a9fb7d507eb48f7832564b15a07254377ec7f699f52029d"},
+        {"path": "tests/test_patches_config.py", "sha256": "0dff3be123dbc015025b3bfde6a417c3232a1f132499b0cde5f6f7806e2be6d2"},
+        {"path": "uv.lock", "sha256": "77692e935551793373232fb0fac557283d973f71fe0dec678833fbda70e009ac"}
+      ],
+      "scope_sha256": "87be41acbae34908acf9d85e69246dc15360c0d3b23705d04ccc3a25d9deb327",
+      "red": null,
+      "reason": "HTTP host configuration and SDK compatibility changed. Repeat readiness and the package, transport and stale-save checks."
+    },
+    {
+      "id": "DRILL-M2-RC1",
+      "acceptance": [
+        "AC-M2"
+      ],
+      "kind": "red",
+      "status": "stale",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-"
+      ],
+      "method": "Ran the same stale-file test against baseline, mutated and restored byte-identical source in a disposable working directory.",
+      "environment": {
+        "platform": "windows",
+        "tools": {
+          "mcp": "1.30.0",
+          "mypy": "2.4.1",
+          "pytest": "9.2.0",
+          "python": "3.12.14",
+          "python-osc": "1.10.3",
+          "ruff": "0.17.6"
+        }
+      },
+      "exit_code": 0,
+      "artifact": {"path": "docs/verification/save-regression.md", "sha256": "4e637e9b1224ae8ec86e8f2bb952c280e06e8e012e38f2fbfd0ba882cfe2cce6"},
+      "inputs": [
+        {"path": ".env.example", "sha256": "47d1212dd6d704abb91d0de594b2578ce5963d54308f66ff68b5dddd47dc8a97"},
+        {"path": ".github/workflows/ci.yml", "sha256": "106208580d4340b6e303fe4bb37c0c99c30c8c4b7ef996bcb358197052992cb6"},
+        {"path": "AGENTS.md", "sha256": "bdc6fd02d31f7c204f06791aa63bd6a44ee08c4c4b88f8e472975f2f48bdc711"},
+        {"path": "CHANGELOG.md", "sha256": "1877ddadd37dc2c383fb3ec0616e35089d4bf6dee706145ca8f160f1f3bb97f2"},
+        {"path": "PROJECT_BRIEF.md", "sha256": "aa82c75588525c64d475bac1d60a6461f9db6ceafa4d2673388e1eba19b3dd77"},
+        {"path": "README.md", "sha256": "4ba486a80d252694f7576eda938e2fadd0354ef3a6729f2cb84afe3d593405a5"},
+        {"path": "docs/OSC.md", "sha256": "8bb0f165b48c53a7223ffe260123521e29fa72a624f30c49c0aaaca139c9316a"},
+        {"path": "pyproject.toml", "sha256": "cd67e858b3ae298cdf56a3243333c43c87815cff91efcb1c0e5b4e705b75c09b"},
+        {"path": "src/surge_xt_mcp/__init__.py", "sha256": "a30ed46e1e7b8b01cf1901b1ee2ff4c1b8d727d94dee147fbb1da3a62e797315"},
+        {"path": "src/surge_xt_mcp/catalog.py", "sha256": "f89226b0ba29132aa9c69788b975a37110bdddcaad455a5ad617060239186454"},
+        {"path": "src/surge_xt_mcp/config.py", "sha256": "0eb06e1f36efbf53f1df83709fedef76af78f1c3ab47d9f215dd8465b5b6bc52"},
+        {"path": "src/surge_xt_mcp/osc_client.py", "sha256": "4c62a00a5e1e5f5c92278641ec4904557a362aff67f77cec1e3411cab5d6a7a2"},
+        {"path": "src/surge_xt_mcp/patches.py", "sha256": "ddb5bd7c2e911ca7e805fb1fc38cf127a403d2fc41c78a543094833327daabb3"},
+        {"path": "src/surge_xt_mcp/render.py", "sha256": "4dd7d51b223990a071a804484f844642609c02cd58f295103de43ba5e854929c"},
+        {"path": "src/surge_xt_mcp/server.py", "sha256": "ceb860f8141df70c3c6177f329b5d7e46919a3eaaff671bff87d243d25952583"},
+        {"path": "tests/test_catalog_recipes.py", "sha256": "1af6dd9c7142e771d640034cb4173711c0770426c6a8eee254ec699e0366d288"},
+        {"path": "tests/test_mcp_workflows.py", "sha256": "6b838a25ae6760594263074121c4e4f66c499179598b66d33e83e86d2b0efa13"},
+        {"path": "tests/test_osc_and_server.py", "sha256": "95ccac2d45c3e15e6a9fb7d507eb48f7832564b15a07254377ec7f699f52029d"},
+        {"path": "tests/test_patches_config.py", "sha256": "0dff3be123dbc015025b3bfde6a417c3232a1f132499b0cde5f6f7806e2be6d2"},
+        {"path": "uv.lock", "sha256": "77692e935551793373232fb0fac557283d973f71fe0dec678833fbda70e009ac"}
+      ],
+      "scope_sha256": "87be41acbae34908acf9d85e69246dc15360c0d3b23705d04ccc3a25d9deb327",
+      "red": {
+        "mutation": "Remove the before/after file identity comparison for FXP verification.",
+        "baseline_exit": 0,
+        "mutated_exit": 1,
+        "restored_exit": 0,
+        "expected_diagnostic": "assert not server.save_patch(str(target), user=False, overwrite=True)[\"saved\"]",
+        "observed_diagnostic": "assert not server.save_patch(str(target), user=False, overwrite=True)[\"saved\"]",
+        "before": [
+          {"path": "src/surge_xt_mcp/server.py", "sha256": "ceb860f8141df70c3c6177f329b5d7e46919a3eaaff671bff87d243d25952583"}
+        ],
+        "mutated": [
+          {"path": "src/surge_xt_mcp/server.py", "sha256": "a9ba276ccf0900e89f0ddd3bdaf3617edbe459e73385bbedea3290b34dd3def9"}
+        ],
+        "after": [
+          {"path": "src/surge_xt_mcp/server.py", "sha256": "ceb860f8141df70c3c6177f329b5d7e46919a3eaaff671bff87d243d25952583"}
+        ]
+      },
+      "reason": "HTTP host configuration and SDK compatibility changed. Repeat readiness and the package, transport and stale-save checks."
+    },
+    {
+      "id": "REVIEW-M2-HTTP",
+      "acceptance": [
+        "AC-M2"
+      ],
+      "kind": "readiness",
+      "status": "pass",
+      "command": [],
+      "method": "Checked the runtime dependency floor, configured HTTP bind and advertised authority, and repeated the stdio/HTTP client tests.",
+      "environment": {
+        "platform": "windows",
+        "tools": {
+          "mcp": "1.30.0",
+          "mypy": "2.4.1",
+          "pytest": "9.2.0",
+          "python": "3.12.14",
+          "python-osc": "1.10.3",
+          "ruff": "0.17.6"
+        }
+      },
+      "exit_code": null,
+      "artifact": {"path": "docs/verification/readiness.md", "sha256": "0065344ec528fb258d13b6223bd2b555ca4839a8922aa602ff969b69de023f5b"},
+      "inputs": [
+        {"path": "AGENTS.md", "sha256": "bdc6fd02d31f7c204f06791aa63bd6a44ee08c4c4b88f8e472975f2f48bdc711"},
+        {"path": "PROJECT_BRIEF.md", "sha256": "aa82c75588525c64d475bac1d60a6461f9db6ceafa4d2673388e1eba19b3dd77"},
+        {"path": "pyproject.toml", "sha256": "e579c72fa867d79b1c36fd45829b6807d5549a49eb8121e6648efa2de7cc8b26"},
+        {"path": "uv.lock", "sha256": "ee1861574af1f3054e21c71d4c6357ffd4b8bacbc80fe221a7f5694bfc7b7503"}
+      ],
+      "scope_sha256": "87be41acbae34908acf9d85e69246dc15360c0d3b23705d04ccc3a25d9deb327",
+      "red": null,
+      "reason": null
+    },
+    {
+      "id": "TEST-M2-FINAL",
+      "acceptance": [
+        "AC-M2"
+      ],
+      "kind": "behavior",
+      "status": "stale",
+      "command": [
+        "uv",
+        "run",
+        "pytest",
+        "--tb=short"
+      ],
+      "method": "Ran the suite with the final wheel, configured HTTP authority, real disposable synth and native renderer. Repeated the portable tests on Windows and Linux and inspected the results.",
+      "environment": {
+        "platform": "windows",
+        "tools": {
+          "mcp": "1.30.0",
+          "mypy": "2.4.1",
+          "pytest": "9.2.0",
+          "python": "3.12.14",
+          "python-osc": "1.10.3",
+          "ruff": "0.17.6"
+        }
+      },
+      "exit_code": 0,
+      "artifact": {"path": "docs/verification/results.md", "sha256": "b8efa48b6097559f5680b0c16b5417da49452987355e18b9b75246faf194058e"},
+      "inputs": [
+        {"path": ".env.example", "sha256": "059728c9d3ddca81903e8c2ee5e7fddc4ae55323894f1f3433b4e2e97b1d4cd7"},
+        {"path": ".github/workflows/ci.yml", "sha256": "106208580d4340b6e303fe4bb37c0c99c30c8c4b7ef996bcb358197052992cb6"},
+        {"path": "AGENTS.md", "sha256": "bdc6fd02d31f7c204f06791aa63bd6a44ee08c4c4b88f8e472975f2f48bdc711"},
+        {"path": "CHANGELOG.md", "sha256": "1877ddadd37dc2c383fb3ec0616e35089d4bf6dee706145ca8f160f1f3bb97f2"},
+        {"path": "PROJECT_BRIEF.md", "sha256": "aa82c75588525c64d475bac1d60a6461f9db6ceafa4d2673388e1eba19b3dd77"},
+        {"path": "README.md", "sha256": "b8c53c470609a89438f62e676fb9f7adbafc76555466b70dca7252cb23b7e381"},
+        {"path": "docs/OSC.md", "sha256": "8bb0f165b48c53a7223ffe260123521e29fa72a624f30c49c0aaaca139c9316a"},
+        {"path": "pyproject.toml", "sha256": "e579c72fa867d79b1c36fd45829b6807d5549a49eb8121e6648efa2de7cc8b26"},
+        {"path": "src/surge_xt_mcp/__init__.py", "sha256": "a30ed46e1e7b8b01cf1901b1ee2ff4c1b8d727d94dee147fbb1da3a62e797315"},
+        {"path": "src/surge_xt_mcp/catalog.py", "sha256": "f89226b0ba29132aa9c69788b975a37110bdddcaad455a5ad617060239186454"},
+        {"path": "src/surge_xt_mcp/config.py", "sha256": "afb7f4fba9ab5b698c2a956eb814b54373290f15a047d4c16f98bb4d30434217"},
+        {"path": "src/surge_xt_mcp/osc_client.py", "sha256": "4c62a00a5e1e5f5c92278641ec4904557a362aff67f77cec1e3411cab5d6a7a2"},
+        {"path": "src/surge_xt_mcp/patches.py", "sha256": "ddb5bd7c2e911ca7e805fb1fc38cf127a403d2fc41c78a543094833327daabb3"},
+        {"path": "src/surge_xt_mcp/render.py", "sha256": "4dd7d51b223990a071a804484f844642609c02cd58f295103de43ba5e854929c"},
+        {"path": "src/surge_xt_mcp/server.py", "sha256": "60b4a1790c4a8e532cc59762d1b299fed00ca61030fdedc066ee06feeb8b96f9"},
+        {"path": "tests/test_catalog_recipes.py", "sha256": "1af6dd9c7142e771d640034cb4173711c0770426c6a8eee254ec699e0366d288"},
+        {"path": "tests/test_mcp_workflows.py", "sha256": "9b9d28a22f3e6b9f1162ae88a0159e1a69eb10ebd437eb99545971129605089c"},
+        {"path": "tests/test_osc_and_server.py", "sha256": "95ccac2d45c3e15e6a9fb7d507eb48f7832564b15a07254377ec7f699f52029d"},
+        {"path": "tests/test_patches_config.py", "sha256": "0dff3be123dbc015025b3bfde6a417c3232a1f132499b0cde5f6f7806e2be6d2"},
+        {"path": "uv.lock", "sha256": "ee1861574af1f3054e21c71d4c6357ffd4b8bacbc80fe221a7f5694bfc7b7503"}
+      ],
+      "scope_sha256": "87be41acbae34908acf9d85e69246dc15360c0d3b23705d04ccc3a25d9deb327",
+      "red": null,
+      "reason": "The tuning readback implementation and its regression test changed. Re-run the installed-wheel workflow, platform tests and lost-reply drill."
+    },
+    {
+      "id": "DRILL-M2-FINAL",
+      "acceptance": [
+        "AC-M2"
+      ],
+      "kind": "red",
+      "status": "stale",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-"
+      ],
+      "method": "Removed stale-file protection from a disposable final source copy. The same assertion failed and passed after restoration.",
+      "environment": {
+        "platform": "windows",
+        "tools": {
+          "mcp": "1.30.0",
+          "mypy": "2.4.1",
+          "pytest": "9.2.0",
+          "python": "3.12.14",
+          "python-osc": "1.10.3",
+          "ruff": "0.17.6"
+        }
+      },
+      "exit_code": 0,
+      "artifact": {"path": "docs/verification/save-regression.md", "sha256": "6c5ac29cd80ac34bf16836740edcc2f951218b9474db510fed41639bb4571dfd"},
+      "inputs": [
+        {"path": ".env.example", "sha256": "059728c9d3ddca81903e8c2ee5e7fddc4ae55323894f1f3433b4e2e97b1d4cd7"},
+        {"path": ".github/workflows/ci.yml", "sha256": "106208580d4340b6e303fe4bb37c0c99c30c8c4b7ef996bcb358197052992cb6"},
+        {"path": "AGENTS.md", "sha256": "bdc6fd02d31f7c204f06791aa63bd6a44ee08c4c4b88f8e472975f2f48bdc711"},
+        {"path": "CHANGELOG.md", "sha256": "1877ddadd37dc2c383fb3ec0616e35089d4bf6dee706145ca8f160f1f3bb97f2"},
+        {"path": "PROJECT_BRIEF.md", "sha256": "aa82c75588525c64d475bac1d60a6461f9db6ceafa4d2673388e1eba19b3dd77"},
+        {"path": "README.md", "sha256": "b8c53c470609a89438f62e676fb9f7adbafc76555466b70dca7252cb23b7e381"},
+        {"path": "docs/OSC.md", "sha256": "8bb0f165b48c53a7223ffe260123521e29fa72a624f30c49c0aaaca139c9316a"},
+        {"path": "pyproject.toml", "sha256": "e579c72fa867d79b1c36fd45829b6807d5549a49eb8121e6648efa2de7cc8b26"},
+        {"path": "src/surge_xt_mcp/__init__.py", "sha256": "a30ed46e1e7b8b01cf1901b1ee2ff4c1b8d727d94dee147fbb1da3a62e797315"},
+        {"path": "src/surge_xt_mcp/catalog.py", "sha256": "f89226b0ba29132aa9c69788b975a37110bdddcaad455a5ad617060239186454"},
+        {"path": "src/surge_xt_mcp/config.py", "sha256": "afb7f4fba9ab5b698c2a956eb814b54373290f15a047d4c16f98bb4d30434217"},
+        {"path": "src/surge_xt_mcp/osc_client.py", "sha256": "4c62a00a5e1e5f5c92278641ec4904557a362aff67f77cec1e3411cab5d6a7a2"},
+        {"path": "src/surge_xt_mcp/patches.py", "sha256": "ddb5bd7c2e911ca7e805fb1fc38cf127a403d2fc41c78a543094833327daabb3"},
+        {"path": "src/surge_xt_mcp/render.py", "sha256": "4dd7d51b223990a071a804484f844642609c02cd58f295103de43ba5e854929c"},
+        {"path": "src/surge_xt_mcp/server.py", "sha256": "60b4a1790c4a8e532cc59762d1b299fed00ca61030fdedc066ee06feeb8b96f9"},
+        {"path": "tests/test_catalog_recipes.py", "sha256": "1af6dd9c7142e771d640034cb4173711c0770426c6a8eee254ec699e0366d288"},
+        {"path": "tests/test_mcp_workflows.py", "sha256": "9b9d28a22f3e6b9f1162ae88a0159e1a69eb10ebd437eb99545971129605089c"},
+        {"path": "tests/test_osc_and_server.py", "sha256": "95ccac2d45c3e15e6a9fb7d507eb48f7832564b15a07254377ec7f699f52029d"},
+        {"path": "tests/test_patches_config.py", "sha256": "0dff3be123dbc015025b3bfde6a417c3232a1f132499b0cde5f6f7806e2be6d2"},
+        {"path": "uv.lock", "sha256": "ee1861574af1f3054e21c71d4c6357ffd4b8bacbc80fe221a7f5694bfc7b7503"}
+      ],
+      "scope_sha256": "87be41acbae34908acf9d85e69246dc15360c0d3b23705d04ccc3a25d9deb327",
+      "red": {
+        "mutation": "Remove the before/after file identity comparison for FXP verification.",
+        "baseline_exit": 0,
+        "mutated_exit": 1,
+        "restored_exit": 0,
+        "expected_diagnostic": "assert not server.save_patch(str(target), user=False, overwrite=True)[\"saved\"]",
+        "observed_diagnostic": "assert not server.save_patch(str(target), user=False, overwrite=True)[\"saved\"]",
+        "before": [
+          {"path": "src/surge_xt_mcp/server.py", "sha256": "60b4a1790c4a8e532cc59762d1b299fed00ca61030fdedc066ee06feeb8b96f9"}
+        ],
+        "mutated": [
+          {"path": "src/surge_xt_mcp/server.py", "sha256": "d328b1a3a5f8a5c820b74392421a741766d1f7f61e9fb00505ef699ed7a4744d"}
+        ],
+        "after": [
+          {"path": "src/surge_xt_mcp/server.py", "sha256": "60b4a1790c4a8e532cc59762d1b299fed00ca61030fdedc066ee06feeb8b96f9"}
+        ]
+      },
+      "reason": "The tuning readback implementation and its regression test changed. Re-run the installed-wheel workflow, platform tests and lost-reply drill."
+    },
+    {
+      "id": "TEST-M2-TUNING",
+      "acceptance": [
+        "AC-M2"
+      ],
+      "kind": "behavior",
+      "status": "pass",
+      "command": [
+        "uv",
+        "run",
+        "pytest",
+        "--tb=short"
+      ],
+      "method": "59 tests passed against the installed wheel and real audio engine. Repeated the live journey twice more and ran 58 portable tests per runtime on Windows and Linux. Confirmed all 14 installed keyboard mapping labels individually.",
+      "environment": {
+        "platform": "windows",
+        "tools": {
+          "mcp": "1.30.0",
+          "mypy": "2.4.1",
+          "pytest": "9.2.0",
+          "python": "3.12.14",
+          "python-osc": "1.10.3",
+          "ruff": "0.17.6"
+        }
+      },
+      "exit_code": 0,
+      "artifact": {"path": "docs/verification/results.md", "sha256": "70e4b9f57c0e6b2d7c48d570c4f9f0d23eaba31cfd5ba9347bf7d20de88a80ed"},
+      "inputs": [
+        {"path": ".env.example", "sha256": "059728c9d3ddca81903e8c2ee5e7fddc4ae55323894f1f3433b4e2e97b1d4cd7"},
+        {"path": ".github/workflows/ci.yml", "sha256": "106208580d4340b6e303fe4bb37c0c99c30c8c4b7ef996bcb358197052992cb6"},
+        {"path": "AGENTS.md", "sha256": "bdc6fd02d31f7c204f06791aa63bd6a44ee08c4c4b88f8e472975f2f48bdc711"},
+        {"path": "CHANGELOG.md", "sha256": "05d7c50fe03722f19f1e96ba2194deb221735bc12fd503332e0e9fe1b66c1ce8"},
+        {"path": "PROJECT_BRIEF.md", "sha256": "aa82c75588525c64d475bac1d60a6461f9db6ceafa4d2673388e1eba19b3dd77"},
+        {"path": "README.md", "sha256": "b8c53c470609a89438f62e676fb9f7adbafc76555466b70dca7252cb23b7e381"},
+        {"path": "docs/OSC.md", "sha256": "8bb0f165b48c53a7223ffe260123521e29fa72a624f30c49c0aaaca139c9316a"},
+        {"path": "pyproject.toml", "sha256": "e579c72fa867d79b1c36fd45829b6807d5549a49eb8121e6648efa2de7cc8b26"},
+        {"path": "src/surge_xt_mcp/__init__.py", "sha256": "a30ed46e1e7b8b01cf1901b1ee2ff4c1b8d727d94dee147fbb1da3a62e797315"},
+        {"path": "src/surge_xt_mcp/catalog.py", "sha256": "f89226b0ba29132aa9c69788b975a37110bdddcaad455a5ad617060239186454"},
+        {"path": "src/surge_xt_mcp/config.py", "sha256": "afb7f4fba9ab5b698c2a956eb814b54373290f15a047d4c16f98bb4d30434217"},
+        {"path": "src/surge_xt_mcp/osc_client.py", "sha256": "4c62a00a5e1e5f5c92278641ec4904557a362aff67f77cec1e3411cab5d6a7a2"},
+        {"path": "src/surge_xt_mcp/patches.py", "sha256": "ddb5bd7c2e911ca7e805fb1fc38cf127a403d2fc41c78a543094833327daabb3"},
+        {"path": "src/surge_xt_mcp/render.py", "sha256": "4dd7d51b223990a071a804484f844642609c02cd58f295103de43ba5e854929c"},
+        {"path": "src/surge_xt_mcp/server.py", "sha256": "66d0d3dcda10ec359d9106e302eeaf86b32f808d926cf7d0100c1b2facced8e6"},
+        {"path": "tests/test_catalog_recipes.py", "sha256": "1af6dd9c7142e771d640034cb4173711c0770426c6a8eee254ec699e0366d288"},
+        {"path": "tests/test_mcp_workflows.py", "sha256": "c1e8665ef35cce1faea0c3aaa3cde4dc93e0696ca903dd5b50ee27728c59ce11"},
+        {"path": "tests/test_osc_and_server.py", "sha256": "5dd458ffa1c35b5ee078553fb88947584bfd4016e80ee17940cf0b15770e84f4"},
+        {"path": "tests/test_patches_config.py", "sha256": "0dff3be123dbc015025b3bfde6a417c3232a1f132499b0cde5f6f7806e2be6d2"},
+        {"path": "uv.lock", "sha256": "ee1861574af1f3054e21c71d4c6357ffd4b8bacbc80fe221a7f5694bfc7b7503"}
+      ],
+      "scope_sha256": "87be41acbae34908acf9d85e69246dc15360c0d3b23705d04ccc3a25d9deb327",
+      "red": null,
+      "reason": null
+    },
+    {
+      "id": "DRILL-M2-TUNING",
+      "acceptance": [
+        "AC-M2"
+      ],
+      "kind": "red",
+      "status": "pass",
+      "command": [
+        "uv",
+        "run",
+        "python",
+        "-"
+      ],
+      "method": "The isolated mutation aborted on a single missing reply. The assertion failed with the mutation and passed after byte-for-byte restoration.",
+      "environment": {
+        "platform": "windows",
+        "tools": {
+          "mcp": "1.30.0",
+          "mypy": "2.4.1",
+          "pytest": "9.2.0",
+          "python": "3.12.14",
+          "python-osc": "1.10.3",
+          "ruff": "0.17.6"
+        }
+      },
+      "exit_code": 0,
+      "artifact": {"path": "docs/verification/tuning-regression.md", "sha256": "a0f426a80a837cb57a1dbd33566a8429001cf6c2d3a5930aba65528182a7660b"},
+      "inputs": [
+        {"path": ".env.example", "sha256": "059728c9d3ddca81903e8c2ee5e7fddc4ae55323894f1f3433b4e2e97b1d4cd7"},
+        {"path": ".github/workflows/ci.yml", "sha256": "106208580d4340b6e303fe4bb37c0c99c30c8c4b7ef996bcb358197052992cb6"},
+        {"path": "AGENTS.md", "sha256": "bdc6fd02d31f7c204f06791aa63bd6a44ee08c4c4b88f8e472975f2f48bdc711"},
+        {"path": "CHANGELOG.md", "sha256": "05d7c50fe03722f19f1e96ba2194deb221735bc12fd503332e0e9fe1b66c1ce8"},
+        {"path": "PROJECT_BRIEF.md", "sha256": "aa82c75588525c64d475bac1d60a6461f9db6ceafa4d2673388e1eba19b3dd77"},
+        {"path": "README.md", "sha256": "b8c53c470609a89438f62e676fb9f7adbafc76555466b70dca7252cb23b7e381"},
+        {"path": "docs/OSC.md", "sha256": "8bb0f165b48c53a7223ffe260123521e29fa72a624f30c49c0aaaca139c9316a"},
+        {"path": "pyproject.toml", "sha256": "e579c72fa867d79b1c36fd45829b6807d5549a49eb8121e6648efa2de7cc8b26"},
+        {"path": "src/surge_xt_mcp/__init__.py", "sha256": "a30ed46e1e7b8b01cf1901b1ee2ff4c1b8d727d94dee147fbb1da3a62e797315"},
+        {"path": "src/surge_xt_mcp/catalog.py", "sha256": "f89226b0ba29132aa9c69788b975a37110bdddcaad455a5ad617060239186454"},
+        {"path": "src/surge_xt_mcp/config.py", "sha256": "afb7f4fba9ab5b698c2a956eb814b54373290f15a047d4c16f98bb4d30434217"},
+        {"path": "src/surge_xt_mcp/osc_client.py", "sha256": "4c62a00a5e1e5f5c92278641ec4904557a362aff67f77cec1e3411cab5d6a7a2"},
+        {"path": "src/surge_xt_mcp/patches.py", "sha256": "ddb5bd7c2e911ca7e805fb1fc38cf127a403d2fc41c78a543094833327daabb3"},
+        {"path": "src/surge_xt_mcp/render.py", "sha256": "4dd7d51b223990a071a804484f844642609c02cd58f295103de43ba5e854929c"},
+        {"path": "src/surge_xt_mcp/server.py", "sha256": "66d0d3dcda10ec359d9106e302eeaf86b32f808d926cf7d0100c1b2facced8e6"},
+        {"path": "tests/test_catalog_recipes.py", "sha256": "1af6dd9c7142e771d640034cb4173711c0770426c6a8eee254ec699e0366d288"},
+        {"path": "tests/test_mcp_workflows.py", "sha256": "c1e8665ef35cce1faea0c3aaa3cde4dc93e0696ca903dd5b50ee27728c59ce11"},
+        {"path": "tests/test_osc_and_server.py", "sha256": "5dd458ffa1c35b5ee078553fb88947584bfd4016e80ee17940cf0b15770e84f4"},
+        {"path": "tests/test_patches_config.py", "sha256": "0dff3be123dbc015025b3bfde6a417c3232a1f132499b0cde5f6f7806e2be6d2"},
+        {"path": "uv.lock", "sha256": "ee1861574af1f3054e21c71d4c6357ffd4b8bacbc80fe221a7f5694bfc7b7503"}
+      ],
+      "scope_sha256": "87be41acbae34908acf9d85e69246dc15360c0d3b23705d04ccc3a25d9deb327",
+      "red": {
+        "mutation": "Return failure immediately after the first missing tuning readback packet.",
+        "baseline_exit": 0,
+        "mutated_exit": 1,
+        "restored_exit": 0,
+        "expected_diagnostic": "assert server.load_tuning(str(path))[\"verified\"]",
+        "observed_diagnostic": "assert server.load_tuning(str(path))[\"verified\"]",
+        "before": [
+          {"path": "src/surge_xt_mcp/server.py", "sha256": "66d0d3dcda10ec359d9106e302eeaf86b32f808d926cf7d0100c1b2facced8e6"}
+        ],
+        "mutated": [
+          {"path": "src/surge_xt_mcp/server.py", "sha256": "d41c5c0f91bcca60e94fbfa3254a47136d9f029a6a1b9edf75d55084ad7bf140"}
+        ],
+        "after": [
+          {"path": "src/surge_xt_mcp/server.py", "sha256": "66d0d3dcda10ec359d9106e302eeaf86b32f808d926cf7d0100c1b2facced8e6"}
+        ]
+      },
+      "reason": null
+    }
+  ],
+  "checkpoint": {
+    "scope_sha256": "87be41acbae34908acf9d85e69246dc15360c0d3b23705d04ccc3a25d9deb327",
+    "inputs": [
+      {"path": ".env.example", "sha256": "059728c9d3ddca81903e8c2ee5e7fddc4ae55323894f1f3433b4e2e97b1d4cd7"},
+      {"path": ".github/workflows/ci.yml", "sha256": "106208580d4340b6e303fe4bb37c0c99c30c8c4b7ef996bcb358197052992cb6"},
+      {"path": "AGENTS.md", "sha256": "bdc6fd02d31f7c204f06791aa63bd6a44ee08c4c4b88f8e472975f2f48bdc711"},
+      {"path": "CHANGELOG.md", "sha256": "05d7c50fe03722f19f1e96ba2194deb221735bc12fd503332e0e9fe1b66c1ce8"},
+      {"path": "PROJECT_BRIEF.md", "sha256": "aa82c75588525c64d475bac1d60a6461f9db6ceafa4d2673388e1eba19b3dd77"},
+      {"path": "README.md", "sha256": "b8c53c470609a89438f62e676fb9f7adbafc76555466b70dca7252cb23b7e381"},
+      {"path": "docs/OSC.md", "sha256": "8bb0f165b48c53a7223ffe260123521e29fa72a624f30c49c0aaaca139c9316a"},
+      {"path": "pyproject.toml", "sha256": "e579c72fa867d79b1c36fd45829b6807d5549a49eb8121e6648efa2de7cc8b26"},
+      {"path": "src/surge_xt_mcp/__init__.py", "sha256": "a30ed46e1e7b8b01cf1901b1ee2ff4c1b8d727d94dee147fbb1da3a62e797315"},
+      {"path": "src/surge_xt_mcp/catalog.py", "sha256": "f89226b0ba29132aa9c69788b975a37110bdddcaad455a5ad617060239186454"},
+      {"path": "src/surge_xt_mcp/config.py", "sha256": "afb7f4fba9ab5b698c2a956eb814b54373290f15a047d4c16f98bb4d30434217"},
+      {"path": "src/surge_xt_mcp/osc_client.py", "sha256": "4c62a00a5e1e5f5c92278641ec4904557a362aff67f77cec1e3411cab5d6a7a2"},
+      {"path": "src/surge_xt_mcp/patches.py", "sha256": "ddb5bd7c2e911ca7e805fb1fc38cf127a403d2fc41c78a543094833327daabb3"},
+      {"path": "src/surge_xt_mcp/render.py", "sha256": "4dd7d51b223990a071a804484f844642609c02cd58f295103de43ba5e854929c"},
+      {"path": "src/surge_xt_mcp/server.py", "sha256": "66d0d3dcda10ec359d9106e302eeaf86b32f808d926cf7d0100c1b2facced8e6"},
+      {"path": "tests/test_catalog_recipes.py", "sha256": "1af6dd9c7142e771d640034cb4173711c0770426c6a8eee254ec699e0366d288"},
+      {"path": "tests/test_mcp_workflows.py", "sha256": "c1e8665ef35cce1faea0c3aaa3cde4dc93e0696ca903dd5b50ee27728c59ce11"},
+      {"path": "tests/test_osc_and_server.py", "sha256": "5dd458ffa1c35b5ee078553fb88947584bfd4016e80ee17940cf0b15770e84f4"},
+      {"path": "tests/test_patches_config.py", "sha256": "0dff3be123dbc015025b3bfde6a417c3232a1f132499b0cde5f6f7806e2be6d2"},
+      {"path": "uv.lock", "sha256": "ee1861574af1f3054e21c71d4c6357ffd4b8bacbc80fe221a7f5694bfc7b7503"}
+    ],
+    "environment": {
+      "platform": "windows",
+      "tools": {
+        "mcp": "1.30.0",
+        "mypy": "2.4.1",
+        "pytest": "9.2.0",
+        "python": "3.12.14",
+        "python-osc": "1.10.3",
+        "ruff": "0.17.6"
+      }
+    },
+    "verified_tasks": [
+      "TASK-M2"
+    ],
+    "pending_operations": [],
+    "next_action": "Run macOS CI on the release candidate before tagging or publication.",
+    "source_revision": "b4d602f1ca1a028aeb5caac83c0c678660868e3e"
+  }
+}
+```

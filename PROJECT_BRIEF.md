@@ -1,10 +1,10 @@
 # Project Brief — Surge XT MCP
 
-Status: **Confirmed for v0.1.0 beta** (owner decisions recorded below). Update this file whenever the product contract changes; `PLAN.md` tracks delivery.
+Status: **0.2.0 release candidate in local verification.** The original beta decisions are recorded below. Update this file whenever the product contract changes; `PLAN.md` tracks delivery.
 
 ## Problem and users
 
-- **Problem:** Surge XT is one of the most powerful free synthesizers (2 scenes, 3 oscillators per scene, deep modulation, ~3,000 factory patches), but sound design requires manual knob work. AI assistants cannot hear, browse, or shape it.
+- **Problem:** Surge XT is one of the most powerful free synthesizers (2 scenes, 3 oscillators per scene, deep modulation, ~3,000 bundled patches), but sound design requires manual knob work. AI assistants cannot hear, browse, or shape it.
 - **Primary users:** music producers and sound designers who use MCP clients (Claude Desktop, Claude Code, Cursor) and want to design, find, and tweak Surge XT sounds conversationally.
 - **Secondary users:** MCP developers who need a reference-quality audio MCP server; researchers auditioning patches programmatically.
 - **Excluded for v1:** non-Surge synths, full DAW control (transport/mixing beyond Surge XT), mobile apps.
@@ -59,3 +59,7 @@ Status: **Confirmed for v0.1.0 beta** (owner decisions recorded below). Update t
 | License: MIT for this server; Surge XT remains GPL-3.0 | Assumed (reversible) | No Surge code is linked or redistributed |
 | Repo: `RandyNorthrup/surge-xt-mcp`, public | Confirmed | Owner: repo will be public |
 | PyPI name `surge-xt-mcp` | Open (non-blocking) | Reserve at first PyPI publish; owner owns the account action |
+
+## Production workflow expansion
+
+Support searchable live parameter and FX discovery, modulation inspection, performance controls, tuning, and verified patch workflows on the standard Surge XT installer. Keep the curated offline catalog and existing tool names. Expose UDP confirmation limits in tool results. Test the packaged MCP entry point and live workflows.

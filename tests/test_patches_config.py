@@ -42,3 +42,45 @@ def test_config_defaults_and_overrides(monkeypatch) -> None:  # type: ignore[no-
     assert ServerConfig.from_env().osc_send_port == 60000
     monkeypatch.setenv("MCP_TRANSPORT", "http")
     assert ServerConfig.from_env().transport == "http"
+
+
+def test_user_patch_paths_and_pages(tmp_path: Path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from surge_xt_mcp import server
+
+    monkeypatch.setattr(patches, "user_patches_dir", lambda: tmp_path)
+    monkeypatch.setattr(
+        patches, "default_patch_roots", lambda: [patches.PatchRoot(tmp_path, "user")]
+    )
+    for name in ("A", "B", "C"):
+        (tmp_path / f"{name}.fxp").touch()
+    assert patches.patch_path("bass.v2.FXP", True) == tmp_path / "bass.v2.fxp"
+    assert not server.save_patch("../escape")["ok"]
+    assert server.load_patch(path="missing")["ok"] is False
+    page = server.list_patches(limit=2)
+    assert page["count"] == 2 and page["next_offset"] == 2
+    assert server.list_patches(offset=2)["patches"][0]["name"] == "C"
+    assert server.list_patches(offset=-1)["ok"] is False
+    monkeypatch.setenv("SURGE_OSC_TIMEOUT", "inf")
+    assert ServerConfig.from_env().osc_timeout == 2.0
+
+
+def test_portable_roots(tmp_path: Path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    monkeypatch.setenv("SURGE_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("SURGE_USER_PATCH_DIR", str(tmp_path / "user"))
+    assert patches.user_patches_dir() == tmp_path / "user"
+    assert patches.default_patch_roots()[0].path == tmp_path / "data" / "patches_factory"
+
+
+def test_tuning_library(tmp_path: Path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from surge_xt_mcp import server
+
+    monkeypatch.setenv("SURGE_DATA_DIR", str(tmp_path))
+    assert not server.list_tunings()["ok"]
+    lib = tmp_path / "tuning_library"
+    lib.mkdir()
+    for name in ("Standard.kbm", "Just.scl", "notes.txt"):
+        (lib / name).touch()
+    assert server.list_tunings(kind="scl")["tunings"] == [
+        {"name": "Just", "kind": "scl", "path": str(lib / "Just.scl")}
+    ]
+    assert server.list_tunings(limit=1)["next_offset"] == 1

@@ -6,6 +6,12 @@ All notable changes to this project are documented here. Format follows
 
 ## [Unreleased]
 
+- Added live parameter discovery, restorable parameter captures, extended switches, effect selection by name/ID and bypass, modulation inspection and verified routing, wavetable selection, Scala library browsing and tuning loads with bounded readback retries.
+- Added pitch bend, MIDI CC, aftertouch and frequency audition. Cancelling an audition releases held notes. Clients can interrupt a melody and cut sounding tails while other tools run.
+- Patch searches support pagination and portable library roots. Loading verifies the reported patch path. Saving checks a fresh complete FXP and requires explicit overwrite for an existing file.
+- Bounded the OSC collector and correlated replies to the active query. Added a configurable LAN reply interface, finite timeouts and CLI diagnostics. Recipes validate all steps before sending.
+- Isolated optional native rendering from MCP stdio and preserved existing WAVs on failure. Added packaged-client, native-render and disposable-synth verification, plus a blocking CI dependency audit.
+
 ## [0.1.0b2] - 2026-11-28
 
 ### Fixed
