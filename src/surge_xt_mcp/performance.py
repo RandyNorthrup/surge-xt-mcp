@@ -207,9 +207,7 @@ def compile_score(notes: list[dict[str, object]], bpm: float) -> list[ScoreEvent
     if not math.isfinite(bpm) or bpm <= 0:
         raise ValueError("Tempo must be a finite positive BPM.")
     if not 1 <= len(notes) <= MAX_SCORE_NOTES:
-        raise ValueError(
-            f"Supply 1ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œ{MAX_SCORE_NOTES} score notes."
-        )
+        raise ValueError(f"Supply between 1 and {MAX_SCORE_NOTES} score notes.")
     beat = 60 / bpm
     events: list[ScoreEvent] = []
     for index, item in enumerate(notes):

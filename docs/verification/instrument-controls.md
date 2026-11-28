@@ -37,6 +37,8 @@ An initial macOS mixed-workload test also lost the native CLI. The corrected mac
 | Static checks | Ruff lint, Ruff format, strict mypy and actionlint passed. |
 | Regression sensitivity | A disposable mutation sent all per-note expressions to a fixed ID. The existing independent-voices test failed. Byte-for-byte restoration passed. [Drill transcript](voice-id-drill.md) |
 
+A final wording change makes the empty-score limit readable. The portable suite, the complete Windows registered-tool workflow, and the voice-identity regression drill passed again after that edit.
+
 ## Repeating the checks
 
 Use a disposable synth. The tests change its patch, performance state and tuning preferences. Point `SURGE_OSC_SEND_PORT` and `SURGE_OSC_RECV_PORT` at that instance and set `SURGE_TEST_DISPOSABLE=1`. Setting `SURGE_USER_PATCH_DIR` explicitly to its private user library enables the native-folder and metadata-named save tests.
