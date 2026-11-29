@@ -6,6 +6,18 @@ All notable changes to this project are documented here. Format follows
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-11-29
+
+### Added
+
+- The package is on [PyPI](https://pypi.org/project/surge-xt-mcp/). `uvx surge-xt-mcp` fetches and runs it, and `uv tool install surge-xt-mcp` or `pip install surge-xt-mcp` installs it permanently.
+- The release workflow publishes each tagged release to PyPI through trusted publishing. It uploads the checksummed files of the GitHub Release, and no PyPI credential is stored in the repository. Running the workflow by hand publishes an existing release.
+
+### Changed
+
+- The README and the example configurations install from PyPI. Client setup no longer carries a release URL or a version.
+- The package description shown on PyPI links to the files and images of the matching release tag, so they work outside the repository.
+
 ## [0.2.0] - 2026-11-29
 
 First stable release. Tested against Surge XT 1.3.4 on Windows, Linux and macOS with Python 3.11 to 3.14.
@@ -106,7 +118,8 @@ First stable release. Tested against Surge XT 1.3.4 on Windows, Linux and macOS 
 - Professional public-repo setup: README banner/badges, social preview
   artwork, client config examples, CI matrix, issue/PR templates.
 
-[Unreleased]: https://github.com/RandyNorthrup/surge-xt-mcp/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/RandyNorthrup/surge-xt-mcp/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/RandyNorthrup/surge-xt-mcp/releases/tag/v0.2.1
 [0.2.0]: https://github.com/RandyNorthrup/surge-xt-mcp/releases/tag/v0.2.0
 [0.1.0b2]: https://github.com/RandyNorthrup/surge-xt-mcp/releases/tag/v0.1.0b2
 [0.1.0b1]: https://github.com/RandyNorthrup/surge-xt-mcp/releases/tag/v0.1.0b1

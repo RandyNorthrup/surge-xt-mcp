@@ -57,7 +57,7 @@ Extend the canonical tools with every documented 1.3.4 OSC command family. Test 
 
 Make a described sound arrive as described, let a client explain any patch in one call, and ship a release that any MCP client can install. Recipes are written in real units and set every control they rely on. `apply_recipe` validates a numbered control after the engine confirms its algorithm and can add modulation routes. `describe_patch` and `patch_info` are new. Tools carry titles and hints, a blocked reply port recovers, and the handshake reports this server's version. [Release verification](docs/verification/release-0.2.0.md)
 
-Distribution (M3): the release wheel installs through `uvx`, and a tag-driven workflow publishes the wheel, source archive and checksums to GitHub Releases. PyPI publication remains an owner account action.
+Distribution (M3): a tag-driven workflow publishes the wheel, source archive and checksums to GitHub Releases, then uploads the same files to PyPI through trusted publishing. Clients run `uvx surge-xt-mcp`. [PyPI publishing checks](docs/verification/pypi-publishing.md)
 
 ```quality-ledger
 {
@@ -65,7 +65,7 @@ Distribution (M3): the release wheel installs through `uvx`, and a tag-driven wo
   "work": {
     "id": "M2",
     "title": "Production synth workflows",
-    "scope_revision": 7,
+    "scope_revision": 8,
     "brief": "PROJECT_BRIEF.md",
     "brief_reason": null,
     "rules": [
@@ -102,7 +102,8 @@ Distribution (M3): the release wheel installs through `uvx`, and a tag-driven wo
       "statement": "A described sound arrives in Surge XT as described, a client can explain any patch in one call, and every mainstream MCP client can install a published release whose documentation matches the code.",
       "priority": "critical",
       "acceptance": [
-        "AC-R020"
+        "AC-R020",
+        "AC-PYPI"
       ],
       "superseded_by": null
     }
@@ -126,6 +127,18 @@ Distribution (M3): the release wheel installs through `uvx`, and a tag-driven wo
       "given": "An MCP session, the installed synth or a controlled UDP peer, the installed patch library and the built wheel",
       "when": "A user designs a sound from words, applies it, asks what a patch is doing, searches the library, or starts a second server on the same reply port",
       "then": "Recipes use real units, set the algorithm, unison voices, filter type and mutes they depend on, match whole words and name a start template. The engine confirms every step and route, and a numbered control is validated against the algorithm chosen earlier in the recipe or the recipe stops and reports what was applied. One call summarizes the sounding patch in display units, patch files yield author and comment offline, and search matches the pack folder. Tools carry titles and hints, the handshake reports this server's version, a taken reply port is named and recovers when freed, and the README, examples and figure agree with the registered tools and the release URL.",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-PYPI",
+      "requirement": "REQ-R020",
+      "given": "A version tag with its GitHub Release, and a PyPI trusted publisher for the release workflow of this repository in the pypi environment",
+      "when": "The tag is pushed, or the workflow is run by hand for an existing release, and a user runs uvx surge-xt-mcp",
+      "then": "The workflow uploads the checksum-verified files of the GitHub Release to PyPI with a short-lived OIDC token and no stored credential, skipping files PyPI already has. uvx runs the published package. The package description has no relative link or image and points at the files of the matching tag, and the README and examples install from PyPI without a version or URL.",
       "checks": [
         "behavior",
         "red"
@@ -169,8 +182,8 @@ Distribution (M3): the release wheel installs through `uvx`, and a tag-driven wo
       ],
       "status": "verified",
       "evidence": [
-        "RELEASE-020-FLOW",
-        "RELEASE-020-VOICE-DRILL"
+        "PYPI-021-FLOW",
+        "PYPI-021-VOICE-DRILL"
       ],
       "blocker": null,
       "superseded_by": null
@@ -179,7 +192,8 @@ Distribution (M3): the release wheel installs through `uvx`, and a tag-driven wo
       "id": "TASK-R020",
       "purpose": "Rework the recipe engine on live ranges, add the patch summary and offline patch details, harden reply-port ownership, describe the tools to clients, and prepare an installable, documented release.",
       "acceptance": [
-        "AC-R020"
+        "AC-R020",
+        "AC-PYPI"
       ],
       "depends_on": [
         "TASK-M2"
@@ -203,8 +217,9 @@ Distribution (M3): the release wheel installs through `uvx`, and a tag-driven wo
       ],
       "status": "verified",
       "evidence": [
-        "RELEASE-020-FLOW",
-        "RELEASE-020-RECIPE-DRILL"
+        "PYPI-021-FLOW",
+        "PYPI-021-RECIPE-DRILL",
+        "PYPI-021-DESCRIPTION-DRILL"
       ],
       "blocker": null,
       "superseded_by": null
@@ -1189,7 +1204,7 @@ Distribution (M3): the release wheel installs through `uvx`, and a tag-driven wo
         "AC-R020"
       ],
       "kind": "readiness",
-      "status": "pass",
+      "status": "stale",
       "command": [],
       "method": "Reviewed the upstream 1.3.4 OSC specification, a live Init Saw parameter dump with its documented ranges, the recipe rules, reply-port ownership and client metadata against the request before changing code.",
       "environment": {
@@ -1213,7 +1228,7 @@ Distribution (M3): the release wheel installs through `uvx`, and a tag-driven wo
       ],
       "scope_sha256": "d6a9fde32ea88f8472ee8e8bfdff41ab5ac59a5f018be91ad4a2a3031c751c0f",
       "red": null,
-      "reason": null
+      "reason": "PyPI publishing changed the package metadata, the release workflow, the README and the brief. The checks were repeated and recorded as the PYPI-021 receipts."
     },
     {
       "id": "RELEASE-020-FLOW",
@@ -1222,7 +1237,7 @@ Distribution (M3): the release wheel installs through `uvx`, and a tag-driven wo
         "AC-R020"
       ],
       "kind": "behavior",
-      "status": "pass",
+      "status": "stale",
       "command": [
         "uv",
         "run",
@@ -1288,7 +1303,7 @@ Distribution (M3): the release wheel installs through `uvx`, and a tag-driven wo
       ],
       "scope_sha256": "d6a9fde32ea88f8472ee8e8bfdff41ab5ac59a5f018be91ad4a2a3031c751c0f",
       "red": null,
-      "reason": null
+      "reason": "PyPI publishing changed the package metadata, the release workflow, the README and the brief. The checks were repeated and recorded as the PYPI-021 receipts."
     },
     {
       "id": "RELEASE-020-VOICE-DRILL",
@@ -1296,7 +1311,7 @@ Distribution (M3): the release wheel installs through `uvx`, and a tag-driven wo
         "AC-M2"
       ],
       "kind": "red",
-      "status": "pass",
+      "status": "stale",
       "command": [
         "build/venv-release/Scripts/python.exe",
         "build/release-test/drills.py"
@@ -1361,7 +1376,7 @@ Distribution (M3): the release wheel installs through `uvx`, and a tag-driven wo
           {"path": "src/surge_xt_mcp/server.py", "sha256": "9638537c27beec006141c22743348284e3e3c0872c9798737b2c878a18837829"}
         ]
       },
-      "reason": null
+      "reason": "PyPI publishing changed the package metadata, the release workflow, the README and the brief. The checks were repeated and recorded as the PYPI-021 receipts."
     },
     {
       "id": "RELEASE-020-RECIPE-DRILL",
@@ -1369,7 +1384,7 @@ Distribution (M3): the release wheel installs through `uvx`, and a tag-driven wo
         "AC-R020"
       ],
       "kind": "red",
-      "status": "pass",
+      "status": "stale",
       "command": [
         "build/venv-release/Scripts/python.exe",
         "build/release-test/drills.py"
@@ -1449,34 +1464,393 @@ Distribution (M3): the release wheel installs through `uvx`, and a tag-driven wo
           {"path": "src/surge_xt_mcp/recipes.py", "sha256": "e12c4febce75aa485ee8c8d84f543bf46af423f855a0e5b87db3864679e30846"}
         ]
       },
+      "reason": "PyPI publishing changed the package metadata, the release workflow, the README and the brief. The checks were repeated and recorded as the PYPI-021 receipts."
+    },
+    {
+      "id": "REVIEW-PYPI",
+      "acceptance": [
+        "AC-M2",
+        "AC-PYPI",
+        "AC-R020"
+      ],
+      "kind": "readiness",
+      "status": "pass",
+      "command": [],
+      "method": "Reviewed how the README renders outside the repository, what the publishing job may upload, the permissions it needs and how a release can be published once or retried, before changing the workflow and package metadata.",
+      "environment": {
+        "platform": "windows",
+        "tools": {
+          "pytest": "9.2.0",
+          "ruff": "0.17.6",
+          "mypy": "2.4.1",
+          "python-osc": "1.10.3",
+          "mcp": "1.30.0",
+          "python": "3.12.14"
+        }
+      },
+      "exit_code": null,
+      "artifact": {"path": "docs/verification/readiness.md", "sha256": "e7c151110410d474abe27d9e6c6f6640dd99a04dbcd915fb5a1ce987440ea777"},
+      "inputs": [
+        {"path": "AGENTS.md", "sha256": "bdc6fd02d31f7c204f06791aa63bd6a44ee08c4c4b88f8e472975f2f48bdc711"},
+        {"path": "PROJECT_BRIEF.md", "sha256": "891de28679454dd76c019127d232c2b24cc8b3e474ffa4c851ab2523e6dc83ec"},
+        {"path": "pyproject.toml", "sha256": "d13ed8a74a182c2e4b377dd6d14e581fdaea8678ed7036cea2fbee6938cec0f9"},
+        {"path": "uv.lock", "sha256": "e3e4c2a0131feb10e1c53eac1e280e4e1ee7a60e44eca96ee87d4238074578a2"}
+      ],
+      "scope_sha256": "1910ec0d8f68ea6b22f917dc872ae6b83241f719934fca159f85df0e2bb3762d",
+      "red": null,
+      "reason": null
+    },
+    {
+      "id": "PYPI-021-FLOW",
+      "acceptance": [
+        "AC-M2",
+        "AC-PYPI",
+        "AC-R020"
+      ],
+      "kind": "behavior",
+      "status": "pass",
+      "command": [
+        "uv",
+        "run",
+        "pytest",
+        "--tb=short"
+      ],
+      "method": "Ran the suite against the installed 0.2.1 wheel with a disposable Surge XT 1.3.4 CLI and real surgepy. Observed the publishing job upload the 0.2.0 release files to PyPI, compared their hashes with the GitHub Release, and ran the package through uvx, uv tool install and pip from PyPI.",
+      "environment": {
+        "platform": "windows",
+        "tools": {
+          "pytest": "9.2.0",
+          "ruff": "0.17.6",
+          "mypy": "2.4.1",
+          "python-osc": "1.10.3",
+          "mcp": "1.30.0",
+          "python": "3.12.14"
+        }
+      },
+      "exit_code": 0,
+      "artifact": {"path": "docs/verification/pypi-publishing.md", "sha256": "1d003bdc0bbeddee74e756afb1af43e13848550be6c5baccdcec502b001bef08"},
+      "inputs": [
+        {"path": ".env.example", "sha256": "b9e7f7f1c8dbeff83ea5aab658ba49de8c6281a05977965616a000b6336aab80"},
+        {"path": ".github/ISSUE_TEMPLATE/bug_report.md", "sha256": "92f45adaba6e50dddae611a29ecb28b9990f6c488050a11e2c98c09fff5813fa"},
+        {"path": ".github/dependabot.yml", "sha256": "31a27301327506243c776321e4ff87f45ab0aea0d3b717cc259970907ac84705"},
+        {"path": ".github/workflows/ci.yml", "sha256": "3ae226b0323d12cd7fa930bb662aabe87ce6a8f3846b3182a29359c5ab064779"},
+        {"path": ".github/workflows/release.yml", "sha256": "f9d0f30abed62c40e9d63589d1dd131e56347380c5bd29c58e309fc992aaed4e"},
+        {"path": "AGENTS.md", "sha256": "bdc6fd02d31f7c204f06791aa63bd6a44ee08c4c4b88f8e472975f2f48bdc711"},
+        {"path": "CHANGELOG.md", "sha256": "6b848a59fb2912259af0c2e06755b8417c06396353458082e626b070618e1382"},
+        {"path": "CONTRIBUTING.md", "sha256": "b2bbe6f49c066a2d418d50be9b761e774bad02b7d9f1867623cec54f0f0bb53b"},
+        {"path": "LICENSE", "sha256": "33c1de52600aa788c54cc819e905e20a62b37d4ea4b33fffb71d389e5198d752"},
+        {"path": "NOTICE", "sha256": "f3c641d6e67811d104e5e4e0a62a3c0a0137adfde4250ce478c8381b7fff31af"},
+        {"path": "PROJECT_BRIEF.md", "sha256": "891de28679454dd76c019127d232c2b24cc8b3e474ffa4c851ab2523e6dc83ec"},
+        {"path": "README.md", "sha256": "a2a324f8090293c38c558f7c5b27a48fa1850f76f65deb9db8bc0849cfb0e1a9"},
+        {"path": "SECURITY.md", "sha256": "7fed122a04af12e7660768aac32ff09d9e0c0d5b90975a1213b71f26e6132d69"},
+        {"path": "assets/banner.png", "sha256": "7a59fbbf2564c21936a9896535188da9af9014709e7369c8d218b7c01a738e9b"},
+        {"path": "assets/banner.svg", "sha256": "553cb9c413e3d2cf84694c265dbd06fd1cbdd64826e3262a41320a8c14ecd8fc"},
+        {"path": "assets/workflow.svg", "sha256": "310c73953cc0a446db08b7c46d5e984bb72551736fdb7f3772a2abc55cf8bde8"},
+        {"path": "docs/OSC.md", "sha256": "0bbe1b23083ff3ed6037afb0679490b620b9527e92107b70eae25488f34b889f"},
+        {"path": "docs/verification/ship-review.md", "sha256": "da91bce2badc8807f8e7236c9aa1c21ee4a3bdf44d52f4fd4fd89307c5cf97da"},
+        {"path": "examples/claude_desktop_config.json", "sha256": "089c4a42b0e5acc83039ecd4425c93f9242abcc124a5d48eadfd3fecbfd54558"},
+        {"path": "examples/cursor_mcp.json", "sha256": "089c4a42b0e5acc83039ecd4425c93f9242abcc124a5d48eadfd3fecbfd54558"},
+        {"path": "examples/vscode_mcp.json", "sha256": "e0c3aa6ed06bac64b9d695163476b1c73b63d0ef37161c4168bbde7bbeb707c5"},
+        {"path": "pyproject.toml", "sha256": "d13ed8a74a182c2e4b377dd6d14e581fdaea8678ed7036cea2fbee6938cec0f9"},
+        {"path": "src/surge_xt_mcp/__init__.py", "sha256": "a30ed46e1e7b8b01cf1901b1ee2ff4c1b8d727d94dee147fbb1da3a62e797315"},
+        {"path": "src/surge_xt_mcp/catalog.py", "sha256": "212177dac28c93f22ff9849c57c61430cf883fd044c07b5d73c3ff9fbee37fb2"},
+        {"path": "src/surge_xt_mcp/config.py", "sha256": "66d53fc65af502df6ddcf2767733d73bd6ece2367aeb7163da9ca83214d1c7ba"},
+        {"path": "src/surge_xt_mcp/osc_client.py", "sha256": "25e82c0dcdf9a4aba7f4a4179b5712851b31a9de440728b590fa75501648d799"},
+        {"path": "src/surge_xt_mcp/patches.py", "sha256": "773862c15f31e8b9c14a4f0d7bfaaeb8db9d93685d9de6d575e5fac085af0609"},
+        {"path": "src/surge_xt_mcp/performance.py", "sha256": "ccb41674094adab4bfe99a85c911392681426828352e8a32aee3f48e7f34b95a"},
+        {"path": "src/surge_xt_mcp/recipes.py", "sha256": "e12c4febce75aa485ee8c8d84f543bf46af423f855a0e5b87db3864679e30846"},
+        {"path": "src/surge_xt_mcp/render.py", "sha256": "4dd7d51b223990a071a804484f844642609c02cd58f295103de43ba5e854929c"},
+        {"path": "src/surge_xt_mcp/server.py", "sha256": "9638537c27beec006141c22743348284e3e3c0872c9798737b2c878a18837829"},
+        {"path": "src/surge_xt_mcp/tunings/12-tone-equal.scl", "sha256": "c87b8ba562a381ed44f99dcb5a2f4e41a58d1934e1a317b79c90cc7a22a59f06"},
+        {"path": "src/surge_xt_mcp/tunings/concert-a440.kbm", "sha256": "b357148326c735b90dde064eed42ab996bfa66e845054afc3936990974032ed6"},
+        {"path": "tests/native-macos.sh", "sha256": "4b48fea14f84b15294fc098269e549c2739e33f324b59074e77f0fc9419df26d"},
+        {"path": "tests/test_catalog_recipes.py", "sha256": "642e616203273df8b8825dd8358aedea386f419a533693b5e2fb18a2a18555a4"},
+        {"path": "tests/test_docs.py", "sha256": "30cc7aa12b87137b843606045647f2eac343f84600589c5ac5bca194ab242eb8"},
+        {"path": "tests/test_mcp_workflows.py", "sha256": "2282a46aaf8f8015ca921ea6649a5b9af80845765f27da27fc30771620385e49"},
+        {"path": "tests/test_osc_and_server.py", "sha256": "120051e721cb66b3ed3d961eafe899060ee8e75edb88988afa98e1f48fa46e7d"},
+        {"path": "tests/test_patches_config.py", "sha256": "98985facacd6f740a85561d96642bea5b3b087e0c28450bc4bc8babdc9c41926"},
+        {"path": "tests/test_performance_controls.py", "sha256": "8f687ad0541410bf9e3d95922eafb5748650086e91f756f68f75589ddc7d1a8c"},
+        {"path": "uv.lock", "sha256": "e3e4c2a0131feb10e1c53eac1e280e4e1ee7a60e44eca96ee87d4238074578a2"}
+      ],
+      "scope_sha256": "1910ec0d8f68ea6b22f917dc872ae6b83241f719934fca159f85df0e2bb3762d",
+      "red": null,
+      "reason": null
+    },
+    {
+      "id": "PYPI-021-VOICE-DRILL",
+      "acceptance": [
+        "AC-M2"
+      ],
+      "kind": "red",
+      "status": "pass",
+      "command": [
+        "build/venv-release/Scripts/python.exe",
+        "build/release-test/drills.py"
+      ],
+      "method": "A fixed note ID in a disposable source copy failed the independent-voices test. The restored bytes passed.",
+      "environment": {
+        "platform": "windows",
+        "tools": {
+          "pytest": "9.2.0",
+          "ruff": "0.17.6",
+          "mypy": "2.4.1",
+          "python-osc": "1.10.3",
+          "mcp": "1.30.0",
+          "python": "3.12.14"
+        }
+      },
+      "exit_code": 0,
+      "artifact": {"path": "docs/verification/release-drills.md", "sha256": "66e40a2a8ffd294b2c814c6a46972b26fddf75ac2aaf51c24326d9dd2edc720d"},
+      "inputs": [
+        {"path": ".env.example", "sha256": "b9e7f7f1c8dbeff83ea5aab658ba49de8c6281a05977965616a000b6336aab80"},
+        {"path": ".github/workflows/ci.yml", "sha256": "3ae226b0323d12cd7fa930bb662aabe87ce6a8f3846b3182a29359c5ab064779"},
+        {"path": "AGENTS.md", "sha256": "bdc6fd02d31f7c204f06791aa63bd6a44ee08c4c4b88f8e472975f2f48bdc711"},
+        {"path": "CHANGELOG.md", "sha256": "6b848a59fb2912259af0c2e06755b8417c06396353458082e626b070618e1382"},
+        {"path": "PROJECT_BRIEF.md", "sha256": "891de28679454dd76c019127d232c2b24cc8b3e474ffa4c851ab2523e6dc83ec"},
+        {"path": "README.md", "sha256": "a2a324f8090293c38c558f7c5b27a48fa1850f76f65deb9db8bc0849cfb0e1a9"},
+        {"path": "docs/OSC.md", "sha256": "0bbe1b23083ff3ed6037afb0679490b620b9527e92107b70eae25488f34b889f"},
+        {"path": "docs/verification/ship-review.md", "sha256": "da91bce2badc8807f8e7236c9aa1c21ee4a3bdf44d52f4fd4fd89307c5cf97da"},
+        {"path": "pyproject.toml", "sha256": "d13ed8a74a182c2e4b377dd6d14e581fdaea8678ed7036cea2fbee6938cec0f9"},
+        {"path": "src/surge_xt_mcp/__init__.py", "sha256": "a30ed46e1e7b8b01cf1901b1ee2ff4c1b8d727d94dee147fbb1da3a62e797315"},
+        {"path": "src/surge_xt_mcp/catalog.py", "sha256": "212177dac28c93f22ff9849c57c61430cf883fd044c07b5d73c3ff9fbee37fb2"},
+        {"path": "src/surge_xt_mcp/config.py", "sha256": "66d53fc65af502df6ddcf2767733d73bd6ece2367aeb7163da9ca83214d1c7ba"},
+        {"path": "src/surge_xt_mcp/osc_client.py", "sha256": "25e82c0dcdf9a4aba7f4a4179b5712851b31a9de440728b590fa75501648d799"},
+        {"path": "src/surge_xt_mcp/patches.py", "sha256": "773862c15f31e8b9c14a4f0d7bfaaeb8db9d93685d9de6d575e5fac085af0609"},
+        {"path": "src/surge_xt_mcp/performance.py", "sha256": "ccb41674094adab4bfe99a85c911392681426828352e8a32aee3f48e7f34b95a"},
+        {"path": "src/surge_xt_mcp/render.py", "sha256": "4dd7d51b223990a071a804484f844642609c02cd58f295103de43ba5e854929c"},
+        {"path": "src/surge_xt_mcp/server.py", "sha256": "9638537c27beec006141c22743348284e3e3c0872c9798737b2c878a18837829"},
+        {"path": "src/surge_xt_mcp/tunings/12-tone-equal.scl", "sha256": "c87b8ba562a381ed44f99dcb5a2f4e41a58d1934e1a317b79c90cc7a22a59f06"},
+        {"path": "src/surge_xt_mcp/tunings/concert-a440.kbm", "sha256": "b357148326c735b90dde064eed42ab996bfa66e845054afc3936990974032ed6"},
+        {"path": "tests/native-macos.sh", "sha256": "4b48fea14f84b15294fc098269e549c2739e33f324b59074e77f0fc9419df26d"},
+        {"path": "tests/test_catalog_recipes.py", "sha256": "642e616203273df8b8825dd8358aedea386f419a533693b5e2fb18a2a18555a4"},
+        {"path": "tests/test_mcp_workflows.py", "sha256": "2282a46aaf8f8015ca921ea6649a5b9af80845765f27da27fc30771620385e49"},
+        {"path": "tests/test_osc_and_server.py", "sha256": "120051e721cb66b3ed3d961eafe899060ee8e75edb88988afa98e1f48fa46e7d"},
+        {"path": "tests/test_patches_config.py", "sha256": "98985facacd6f740a85561d96642bea5b3b087e0c28450bc4bc8babdc9c41926"},
+        {"path": "tests/test_performance_controls.py", "sha256": "8f687ad0541410bf9e3d95922eafb5748650086e91f756f68f75589ddc7d1a8c"},
+        {"path": "uv.lock", "sha256": "e3e4c2a0131feb10e1c53eac1e280e4e1ee7a60e44eca96ee87d4238074578a2"}
+      ],
+      "scope_sha256": "ca4d6f112c3873c6813daca9ee046caa1e2e366156f1bdcbc25c32aa6aee42a7",
+      "red": {
+        "mutation": "Send the per-note expression to a fixed note ID.",
+        "baseline_exit": 0,
+        "mutated_exit": 1,
+        "restored_exit": 0,
+        "expected_diagnostic": "assert (f\"/ne/{parameter}\", (901.0, value)) in synth.packets",
+        "observed_diagnostic": "assert (f\"/ne/{parameter}\", (901.0, value)) in synth.packets",
+        "before": [
+          {"path": "src/surge_xt_mcp/server.py", "sha256": "9638537c27beec006141c22743348284e3e3c0872c9798737b2c878a18837829"}
+        ],
+        "mutated": [
+          {"path": "src/surge_xt_mcp/server.py", "sha256": "bf756114f54dd9ceac810629c576235fef05e33e7eef1877f50c7dd40d759b84"}
+        ],
+        "after": [
+          {"path": "src/surge_xt_mcp/server.py", "sha256": "9638537c27beec006141c22743348284e3e3c0872c9798737b2c878a18837829"}
+        ]
+      },
+      "reason": null
+    },
+    {
+      "id": "PYPI-021-RECIPE-DRILL",
+      "acceptance": [
+        "AC-R020"
+      ],
+      "kind": "red",
+      "status": "pass",
+      "command": [
+        "build/venv-release/Scripts/python.exe",
+        "build/release-test/drills.py"
+      ],
+      "method": "Forcing one unison voice in a disposable source copy failed the audible-recipe test. The restored bytes passed.",
+      "environment": {
+        "platform": "windows",
+        "tools": {
+          "pytest": "9.2.0",
+          "ruff": "0.17.6",
+          "mypy": "2.4.1",
+          "python-osc": "1.10.3",
+          "mcp": "1.30.0",
+          "python": "3.12.14"
+        }
+      },
+      "exit_code": 0,
+      "artifact": {"path": "docs/verification/release-drills.md", "sha256": "66e40a2a8ffd294b2c814c6a46972b26fddf75ac2aaf51c24326d9dd2edc720d"},
+      "inputs": [
+        {"path": ".env.example", "sha256": "b9e7f7f1c8dbeff83ea5aab658ba49de8c6281a05977965616a000b6336aab80"},
+        {"path": ".github/ISSUE_TEMPLATE/bug_report.md", "sha256": "92f45adaba6e50dddae611a29ecb28b9990f6c488050a11e2c98c09fff5813fa"},
+        {"path": ".github/dependabot.yml", "sha256": "31a27301327506243c776321e4ff87f45ab0aea0d3b717cc259970907ac84705"},
+        {"path": ".github/workflows/ci.yml", "sha256": "3ae226b0323d12cd7fa930bb662aabe87ce6a8f3846b3182a29359c5ab064779"},
+        {"path": ".github/workflows/release.yml", "sha256": "f9d0f30abed62c40e9d63589d1dd131e56347380c5bd29c58e309fc992aaed4e"},
+        {"path": "AGENTS.md", "sha256": "bdc6fd02d31f7c204f06791aa63bd6a44ee08c4c4b88f8e472975f2f48bdc711"},
+        {"path": "CHANGELOG.md", "sha256": "6b848a59fb2912259af0c2e06755b8417c06396353458082e626b070618e1382"},
+        {"path": "CONTRIBUTING.md", "sha256": "b2bbe6f49c066a2d418d50be9b761e774bad02b7d9f1867623cec54f0f0bb53b"},
+        {"path": "LICENSE", "sha256": "33c1de52600aa788c54cc819e905e20a62b37d4ea4b33fffb71d389e5198d752"},
+        {"path": "NOTICE", "sha256": "f3c641d6e67811d104e5e4e0a62a3c0a0137adfde4250ce478c8381b7fff31af"},
+        {"path": "PROJECT_BRIEF.md", "sha256": "891de28679454dd76c019127d232c2b24cc8b3e474ffa4c851ab2523e6dc83ec"},
+        {"path": "README.md", "sha256": "a2a324f8090293c38c558f7c5b27a48fa1850f76f65deb9db8bc0849cfb0e1a9"},
+        {"path": "SECURITY.md", "sha256": "7fed122a04af12e7660768aac32ff09d9e0c0d5b90975a1213b71f26e6132d69"},
+        {"path": "assets/banner.png", "sha256": "7a59fbbf2564c21936a9896535188da9af9014709e7369c8d218b7c01a738e9b"},
+        {"path": "assets/banner.svg", "sha256": "553cb9c413e3d2cf84694c265dbd06fd1cbdd64826e3262a41320a8c14ecd8fc"},
+        {"path": "assets/workflow.svg", "sha256": "310c73953cc0a446db08b7c46d5e984bb72551736fdb7f3772a2abc55cf8bde8"},
+        {"path": "docs/OSC.md", "sha256": "0bbe1b23083ff3ed6037afb0679490b620b9527e92107b70eae25488f34b889f"},
+        {"path": "docs/verification/ship-review.md", "sha256": "da91bce2badc8807f8e7236c9aa1c21ee4a3bdf44d52f4fd4fd89307c5cf97da"},
+        {"path": "examples/claude_desktop_config.json", "sha256": "089c4a42b0e5acc83039ecd4425c93f9242abcc124a5d48eadfd3fecbfd54558"},
+        {"path": "examples/cursor_mcp.json", "sha256": "089c4a42b0e5acc83039ecd4425c93f9242abcc124a5d48eadfd3fecbfd54558"},
+        {"path": "examples/vscode_mcp.json", "sha256": "e0c3aa6ed06bac64b9d695163476b1c73b63d0ef37161c4168bbde7bbeb707c5"},
+        {"path": "pyproject.toml", "sha256": "d13ed8a74a182c2e4b377dd6d14e581fdaea8678ed7036cea2fbee6938cec0f9"},
+        {"path": "src/surge_xt_mcp/__init__.py", "sha256": "a30ed46e1e7b8b01cf1901b1ee2ff4c1b8d727d94dee147fbb1da3a62e797315"},
+        {"path": "src/surge_xt_mcp/catalog.py", "sha256": "212177dac28c93f22ff9849c57c61430cf883fd044c07b5d73c3ff9fbee37fb2"},
+        {"path": "src/surge_xt_mcp/config.py", "sha256": "66d53fc65af502df6ddcf2767733d73bd6ece2367aeb7163da9ca83214d1c7ba"},
+        {"path": "src/surge_xt_mcp/osc_client.py", "sha256": "25e82c0dcdf9a4aba7f4a4179b5712851b31a9de440728b590fa75501648d799"},
+        {"path": "src/surge_xt_mcp/patches.py", "sha256": "773862c15f31e8b9c14a4f0d7bfaaeb8db9d93685d9de6d575e5fac085af0609"},
+        {"path": "src/surge_xt_mcp/performance.py", "sha256": "ccb41674094adab4bfe99a85c911392681426828352e8a32aee3f48e7f34b95a"},
+        {"path": "src/surge_xt_mcp/recipes.py", "sha256": "e12c4febce75aa485ee8c8d84f543bf46af423f855a0e5b87db3864679e30846"},
+        {"path": "src/surge_xt_mcp/render.py", "sha256": "4dd7d51b223990a071a804484f844642609c02cd58f295103de43ba5e854929c"},
+        {"path": "src/surge_xt_mcp/server.py", "sha256": "9638537c27beec006141c22743348284e3e3c0872c9798737b2c878a18837829"},
+        {"path": "src/surge_xt_mcp/tunings/12-tone-equal.scl", "sha256": "c87b8ba562a381ed44f99dcb5a2f4e41a58d1934e1a317b79c90cc7a22a59f06"},
+        {"path": "src/surge_xt_mcp/tunings/concert-a440.kbm", "sha256": "b357148326c735b90dde064eed42ab996bfa66e845054afc3936990974032ed6"},
+        {"path": "tests/native-macos.sh", "sha256": "4b48fea14f84b15294fc098269e549c2739e33f324b59074e77f0fc9419df26d"},
+        {"path": "tests/test_catalog_recipes.py", "sha256": "642e616203273df8b8825dd8358aedea386f419a533693b5e2fb18a2a18555a4"},
+        {"path": "tests/test_docs.py", "sha256": "30cc7aa12b87137b843606045647f2eac343f84600589c5ac5bca194ab242eb8"},
+        {"path": "tests/test_mcp_workflows.py", "sha256": "2282a46aaf8f8015ca921ea6649a5b9af80845765f27da27fc30771620385e49"},
+        {"path": "tests/test_osc_and_server.py", "sha256": "120051e721cb66b3ed3d961eafe899060ee8e75edb88988afa98e1f48fa46e7d"},
+        {"path": "tests/test_patches_config.py", "sha256": "98985facacd6f740a85561d96642bea5b3b087e0c28450bc4bc8babdc9c41926"},
+        {"path": "tests/test_performance_controls.py", "sha256": "8f687ad0541410bf9e3d95922eafb5748650086e91f756f68f75589ddc7d1a8c"},
+        {"path": "uv.lock", "sha256": "e3e4c2a0131feb10e1c53eac1e280e4e1ee7a60e44eca96ee87d4238074578a2"}
+      ],
+      "scope_sha256": "1910ec0d8f68ea6b22f917dc872ae6b83241f719934fca159f85df0e2bb3762d",
+      "red": {
+        "mutation": "Leave every oscillator at one unison voice, as the earlier recipes did.",
+        "baseline_exit": 0,
+        "mutated_exit": 1,
+        "restored_exit": 0,
+        "expected_diagnostic": "assert _value(pad, \"osc/1/param7\") >= 2",
+        "observed_diagnostic": "assert _value(pad, \"osc/1/param7\") >= 2",
+        "before": [
+          {"path": "src/surge_xt_mcp/recipes.py", "sha256": "e12c4febce75aa485ee8c8d84f543bf46af423f855a0e5b87db3864679e30846"}
+        ],
+        "mutated": [
+          {"path": "src/surge_xt_mcp/recipes.py", "sha256": "bebf3a5c7dabd3abf5359e64eabbebe7c77a538e0878a748459465f5a62df412"}
+        ],
+        "after": [
+          {"path": "src/surge_xt_mcp/recipes.py", "sha256": "e12c4febce75aa485ee8c8d84f543bf46af423f855a0e5b87db3864679e30846"}
+        ]
+      },
+      "reason": null
+    },
+    {
+      "id": "PYPI-021-DESCRIPTION-DRILL",
+      "acceptance": [
+        "AC-PYPI"
+      ],
+      "kind": "red",
+      "status": "pass",
+      "command": [
+        "build/venv-release/Scripts/python.exe",
+        "build/release-test/drills.py"
+      ],
+      "method": "Removing the Markdown link rewrite in a disposable copy, rebuilding the wheel and importing that build failed the package-description test. The restored build passed.",
+      "environment": {
+        "platform": "windows",
+        "tools": {
+          "pytest": "9.2.0",
+          "ruff": "0.17.6",
+          "mypy": "2.4.1",
+          "python-osc": "1.10.3",
+          "mcp": "1.30.0",
+          "python": "3.12.14"
+        }
+      },
+      "exit_code": 0,
+      "artifact": {"path": "docs/verification/release-drills.md", "sha256": "66e40a2a8ffd294b2c814c6a46972b26fddf75ac2aaf51c24326d9dd2edc720d"},
+      "inputs": [
+        {"path": ".env.example", "sha256": "b9e7f7f1c8dbeff83ea5aab658ba49de8c6281a05977965616a000b6336aab80"},
+        {"path": ".github/ISSUE_TEMPLATE/bug_report.md", "sha256": "92f45adaba6e50dddae611a29ecb28b9990f6c488050a11e2c98c09fff5813fa"},
+        {"path": ".github/dependabot.yml", "sha256": "31a27301327506243c776321e4ff87f45ab0aea0d3b717cc259970907ac84705"},
+        {"path": ".github/workflows/ci.yml", "sha256": "3ae226b0323d12cd7fa930bb662aabe87ce6a8f3846b3182a29359c5ab064779"},
+        {"path": ".github/workflows/release.yml", "sha256": "f9d0f30abed62c40e9d63589d1dd131e56347380c5bd29c58e309fc992aaed4e"},
+        {"path": "AGENTS.md", "sha256": "bdc6fd02d31f7c204f06791aa63bd6a44ee08c4c4b88f8e472975f2f48bdc711"},
+        {"path": "CHANGELOG.md", "sha256": "6b848a59fb2912259af0c2e06755b8417c06396353458082e626b070618e1382"},
+        {"path": "CONTRIBUTING.md", "sha256": "b2bbe6f49c066a2d418d50be9b761e774bad02b7d9f1867623cec54f0f0bb53b"},
+        {"path": "LICENSE", "sha256": "33c1de52600aa788c54cc819e905e20a62b37d4ea4b33fffb71d389e5198d752"},
+        {"path": "NOTICE", "sha256": "f3c641d6e67811d104e5e4e0a62a3c0a0137adfde4250ce478c8381b7fff31af"},
+        {"path": "PROJECT_BRIEF.md", "sha256": "891de28679454dd76c019127d232c2b24cc8b3e474ffa4c851ab2523e6dc83ec"},
+        {"path": "README.md", "sha256": "a2a324f8090293c38c558f7c5b27a48fa1850f76f65deb9db8bc0849cfb0e1a9"},
+        {"path": "SECURITY.md", "sha256": "7fed122a04af12e7660768aac32ff09d9e0c0d5b90975a1213b71f26e6132d69"},
+        {"path": "assets/banner.png", "sha256": "7a59fbbf2564c21936a9896535188da9af9014709e7369c8d218b7c01a738e9b"},
+        {"path": "assets/banner.svg", "sha256": "553cb9c413e3d2cf84694c265dbd06fd1cbdd64826e3262a41320a8c14ecd8fc"},
+        {"path": "assets/workflow.svg", "sha256": "310c73953cc0a446db08b7c46d5e984bb72551736fdb7f3772a2abc55cf8bde8"},
+        {"path": "docs/OSC.md", "sha256": "0bbe1b23083ff3ed6037afb0679490b620b9527e92107b70eae25488f34b889f"},
+        {"path": "docs/verification/ship-review.md", "sha256": "da91bce2badc8807f8e7236c9aa1c21ee4a3bdf44d52f4fd4fd89307c5cf97da"},
+        {"path": "examples/claude_desktop_config.json", "sha256": "089c4a42b0e5acc83039ecd4425c93f9242abcc124a5d48eadfd3fecbfd54558"},
+        {"path": "examples/cursor_mcp.json", "sha256": "089c4a42b0e5acc83039ecd4425c93f9242abcc124a5d48eadfd3fecbfd54558"},
+        {"path": "examples/vscode_mcp.json", "sha256": "e0c3aa6ed06bac64b9d695163476b1c73b63d0ef37161c4168bbde7bbeb707c5"},
+        {"path": "pyproject.toml", "sha256": "d13ed8a74a182c2e4b377dd6d14e581fdaea8678ed7036cea2fbee6938cec0f9"},
+        {"path": "src/surge_xt_mcp/__init__.py", "sha256": "a30ed46e1e7b8b01cf1901b1ee2ff4c1b8d727d94dee147fbb1da3a62e797315"},
+        {"path": "src/surge_xt_mcp/catalog.py", "sha256": "212177dac28c93f22ff9849c57c61430cf883fd044c07b5d73c3ff9fbee37fb2"},
+        {"path": "src/surge_xt_mcp/config.py", "sha256": "66d53fc65af502df6ddcf2767733d73bd6ece2367aeb7163da9ca83214d1c7ba"},
+        {"path": "src/surge_xt_mcp/osc_client.py", "sha256": "25e82c0dcdf9a4aba7f4a4179b5712851b31a9de440728b590fa75501648d799"},
+        {"path": "src/surge_xt_mcp/patches.py", "sha256": "773862c15f31e8b9c14a4f0d7bfaaeb8db9d93685d9de6d575e5fac085af0609"},
+        {"path": "src/surge_xt_mcp/performance.py", "sha256": "ccb41674094adab4bfe99a85c911392681426828352e8a32aee3f48e7f34b95a"},
+        {"path": "src/surge_xt_mcp/recipes.py", "sha256": "e12c4febce75aa485ee8c8d84f543bf46af423f855a0e5b87db3864679e30846"},
+        {"path": "src/surge_xt_mcp/render.py", "sha256": "4dd7d51b223990a071a804484f844642609c02cd58f295103de43ba5e854929c"},
+        {"path": "src/surge_xt_mcp/server.py", "sha256": "9638537c27beec006141c22743348284e3e3c0872c9798737b2c878a18837829"},
+        {"path": "src/surge_xt_mcp/tunings/12-tone-equal.scl", "sha256": "c87b8ba562a381ed44f99dcb5a2f4e41a58d1934e1a317b79c90cc7a22a59f06"},
+        {"path": "src/surge_xt_mcp/tunings/concert-a440.kbm", "sha256": "b357148326c735b90dde064eed42ab996bfa66e845054afc3936990974032ed6"},
+        {"path": "tests/native-macos.sh", "sha256": "4b48fea14f84b15294fc098269e549c2739e33f324b59074e77f0fc9419df26d"},
+        {"path": "tests/test_catalog_recipes.py", "sha256": "642e616203273df8b8825dd8358aedea386f419a533693b5e2fb18a2a18555a4"},
+        {"path": "tests/test_docs.py", "sha256": "30cc7aa12b87137b843606045647f2eac343f84600589c5ac5bca194ab242eb8"},
+        {"path": "tests/test_mcp_workflows.py", "sha256": "2282a46aaf8f8015ca921ea6649a5b9af80845765f27da27fc30771620385e49"},
+        {"path": "tests/test_osc_and_server.py", "sha256": "120051e721cb66b3ed3d961eafe899060ee8e75edb88988afa98e1f48fa46e7d"},
+        {"path": "tests/test_patches_config.py", "sha256": "98985facacd6f740a85561d96642bea5b3b087e0c28450bc4bc8babdc9c41926"},
+        {"path": "tests/test_performance_controls.py", "sha256": "8f687ad0541410bf9e3d95922eafb5748650086e91f756f68f75589ddc7d1a8c"},
+        {"path": "uv.lock", "sha256": "e3e4c2a0131feb10e1c53eac1e280e4e1ee7a60e44eca96ee87d4238074578a2"}
+      ],
+      "scope_sha256": "1910ec0d8f68ea6b22f917dc872ae6b83241f719934fca159f85df0e2bb3762d",
+      "red": {
+        "mutation": "Stop rewriting relative Markdown links in the package description.",
+        "baseline_exit": 0,
+        "mutated_exit": 1,
+        "restored_exit": 0,
+        "expected_diagnostic": "assert not re.findall(",
+        "observed_diagnostic": "assert not re.findall(",
+        "before": [
+          {"path": "pyproject.toml", "sha256": "d13ed8a74a182c2e4b377dd6d14e581fdaea8678ed7036cea2fbee6938cec0f9"}
+        ],
+        "mutated": [
+          {"path": "pyproject.toml", "sha256": "607272a2222200e804802934cebf20b73f36491beda12b4c00ab060d615cdf2c"}
+        ],
+        "after": [
+          {"path": "pyproject.toml", "sha256": "d13ed8a74a182c2e4b377dd6d14e581fdaea8678ed7036cea2fbee6938cec0f9"}
+        ]
+      },
       "reason": null
     }
   ],
   "checkpoint": {
-    "scope_sha256": "d6a9fde32ea88f8472ee8e8bfdff41ab5ac59a5f018be91ad4a2a3031c751c0f",
+    "scope_sha256": "1910ec0d8f68ea6b22f917dc872ae6b83241f719934fca159f85df0e2bb3762d",
     "inputs": [
       {"path": ".env.example", "sha256": "b9e7f7f1c8dbeff83ea5aab658ba49de8c6281a05977965616a000b6336aab80"},
       {"path": ".github/ISSUE_TEMPLATE/bug_report.md", "sha256": "92f45adaba6e50dddae611a29ecb28b9990f6c488050a11e2c98c09fff5813fa"},
       {"path": ".github/dependabot.yml", "sha256": "31a27301327506243c776321e4ff87f45ab0aea0d3b717cc259970907ac84705"},
-      {"path": ".github/workflows/ci.yml", "sha256": "2bb1567aa6220a6b19dbd76af1b96a25a9827dcf754173968949f3b822699fc2"},
-      {"path": ".github/workflows/release.yml", "sha256": "74504e337c80e2a03d82e39eb074fc6833d78da120601f675e01f172c22acbac"},
+      {"path": ".github/workflows/ci.yml", "sha256": "3ae226b0323d12cd7fa930bb662aabe87ce6a8f3846b3182a29359c5ab064779"},
+      {"path": ".github/workflows/release.yml", "sha256": "f9d0f30abed62c40e9d63589d1dd131e56347380c5bd29c58e309fc992aaed4e"},
       {"path": "AGENTS.md", "sha256": "bdc6fd02d31f7c204f06791aa63bd6a44ee08c4c4b88f8e472975f2f48bdc711"},
-      {"path": "CHANGELOG.md", "sha256": "4e4ff1983e9c6861fa23f1e8cbce14ee94cf60a02919f93ede82431ddf20f0d6"},
-      {"path": "CONTRIBUTING.md", "sha256": "3b658a6812f30d595c8accf6738a5d52881554ae35738f7b9b9e09e762720a45"},
+      {"path": "CHANGELOG.md", "sha256": "6b848a59fb2912259af0c2e06755b8417c06396353458082e626b070618e1382"},
+      {"path": "CONTRIBUTING.md", "sha256": "b2bbe6f49c066a2d418d50be9b761e774bad02b7d9f1867623cec54f0f0bb53b"},
       {"path": "LICENSE", "sha256": "33c1de52600aa788c54cc819e905e20a62b37d4ea4b33fffb71d389e5198d752"},
       {"path": "NOTICE", "sha256": "f3c641d6e67811d104e5e4e0a62a3c0a0137adfde4250ce478c8381b7fff31af"},
-      {"path": "PROJECT_BRIEF.md", "sha256": "1b22c47f37f2155a709498961ee5014ed3efa761d9ad1358fdb62b88904a6994"},
-      {"path": "README.md", "sha256": "df3aafbd1cb0efb8ed3eab8482a4e7b19cb0175706e731675b7460c996262dc1"},
+      {"path": "PROJECT_BRIEF.md", "sha256": "891de28679454dd76c019127d232c2b24cc8b3e474ffa4c851ab2523e6dc83ec"},
+      {"path": "README.md", "sha256": "a2a324f8090293c38c558f7c5b27a48fa1850f76f65deb9db8bc0849cfb0e1a9"},
       {"path": "SECURITY.md", "sha256": "7fed122a04af12e7660768aac32ff09d9e0c0d5b90975a1213b71f26e6132d69"},
       {"path": "assets/banner.png", "sha256": "7a59fbbf2564c21936a9896535188da9af9014709e7369c8d218b7c01a738e9b"},
       {"path": "assets/banner.svg", "sha256": "553cb9c413e3d2cf84694c265dbd06fd1cbdd64826e3262a41320a8c14ecd8fc"},
       {"path": "assets/workflow.svg", "sha256": "310c73953cc0a446db08b7c46d5e984bb72551736fdb7f3772a2abc55cf8bde8"},
       {"path": "docs/OSC.md", "sha256": "0bbe1b23083ff3ed6037afb0679490b620b9527e92107b70eae25488f34b889f"},
       {"path": "docs/verification/ship-review.md", "sha256": "da91bce2badc8807f8e7236c9aa1c21ee4a3bdf44d52f4fd4fd89307c5cf97da"},
-      {"path": "examples/claude_desktop_config.json", "sha256": "dde0f3ddc5e0a3fb6a9cb61629635101a6504fa44a53be5301fb54f23130a28f"},
-      {"path": "examples/cursor_mcp.json", "sha256": "dde0f3ddc5e0a3fb6a9cb61629635101a6504fa44a53be5301fb54f23130a28f"},
-      {"path": "examples/vscode_mcp.json", "sha256": "58359614a5d0d0185432365e15101158aa6d8bbda807c607c341cdd99a3db47e"},
-      {"path": "pyproject.toml", "sha256": "160832b81961850226bfc6688d0443bb11aaa6cd6fc27d134a9ca09c965b5c45"},
+      {"path": "examples/claude_desktop_config.json", "sha256": "089c4a42b0e5acc83039ecd4425c93f9242abcc124a5d48eadfd3fecbfd54558"},
+      {"path": "examples/cursor_mcp.json", "sha256": "089c4a42b0e5acc83039ecd4425c93f9242abcc124a5d48eadfd3fecbfd54558"},
+      {"path": "examples/vscode_mcp.json", "sha256": "e0c3aa6ed06bac64b9d695163476b1c73b63d0ef37161c4168bbde7bbeb707c5"},
+      {"path": "pyproject.toml", "sha256": "d13ed8a74a182c2e4b377dd6d14e581fdaea8678ed7036cea2fbee6938cec0f9"},
       {"path": "src/surge_xt_mcp/__init__.py", "sha256": "a30ed46e1e7b8b01cf1901b1ee2ff4c1b8d727d94dee147fbb1da3a62e797315"},
       {"path": "src/surge_xt_mcp/catalog.py", "sha256": "212177dac28c93f22ff9849c57c61430cf883fd044c07b5d73c3ff9fbee37fb2"},
       {"path": "src/surge_xt_mcp/config.py", "sha256": "66d53fc65af502df6ddcf2767733d73bd6ece2367aeb7163da9ca83214d1c7ba"},
@@ -1490,12 +1864,12 @@ Distribution (M3): the release wheel installs through `uvx`, and a tag-driven wo
       {"path": "src/surge_xt_mcp/tunings/concert-a440.kbm", "sha256": "b357148326c735b90dde064eed42ab996bfa66e845054afc3936990974032ed6"},
       {"path": "tests/native-macos.sh", "sha256": "4b48fea14f84b15294fc098269e549c2739e33f324b59074e77f0fc9419df26d"},
       {"path": "tests/test_catalog_recipes.py", "sha256": "642e616203273df8b8825dd8358aedea386f419a533693b5e2fb18a2a18555a4"},
-      {"path": "tests/test_docs.py", "sha256": "3aa556bb02205811a6e87c916b0798820cf5dbe1bd8e592b7b1ea9857e8efef6"},
+      {"path": "tests/test_docs.py", "sha256": "30cc7aa12b87137b843606045647f2eac343f84600589c5ac5bca194ab242eb8"},
       {"path": "tests/test_mcp_workflows.py", "sha256": "2282a46aaf8f8015ca921ea6649a5b9af80845765f27da27fc30771620385e49"},
       {"path": "tests/test_osc_and_server.py", "sha256": "120051e721cb66b3ed3d961eafe899060ee8e75edb88988afa98e1f48fa46e7d"},
       {"path": "tests/test_patches_config.py", "sha256": "98985facacd6f740a85561d96642bea5b3b087e0c28450bc4bc8babdc9c41926"},
       {"path": "tests/test_performance_controls.py", "sha256": "8f687ad0541410bf9e3d95922eafb5748650086e91f756f68f75589ddc7d1a8c"},
-      {"path": "uv.lock", "sha256": "edb5f2dcd213ce6e9bd921758881e645403dc1b4f8c0dd27e8496847e86be3f2"}
+      {"path": "uv.lock", "sha256": "e3e4c2a0131feb10e1c53eac1e280e4e1ee7a60e44eca96ee87d4238074578a2"}
     ],
     "environment": {
       "platform": "windows",
@@ -1513,8 +1887,8 @@ Distribution (M3): the release wheel installs through `uvx`, and a tag-driven wo
       "TASK-R020"
     ],
     "pending_operations": [],
-    "next_action": "Publish to PyPI when the owner sets up the account, then shorten the install command in the README and examples.",
-    "source_revision": "1ac5b325fd269f0f0c165ebed9e89f277f67d230"
+    "next_action": "Push tag v0.2.1 and confirm that PyPI and the GitHub Release show 0.2.1 with matching hashes.",
+    "source_revision": "5e0ffa2276d2bb1a1eb1def55f752f495b9804c3"
   }
 }
 ```

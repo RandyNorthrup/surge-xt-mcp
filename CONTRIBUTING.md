@@ -50,4 +50,4 @@ Recipes live in [`src/surge_xt_mcp/recipes.py`](src/surge_xt_mcp/recipes.py). Wr
 
 ## Releases
 
-Maintainers cut a release by updating the version in `pyproject.toml`, the install URLs in `README.md` and `examples/`, and the `CHANGELOG.md` heading, then pushing a `v<version>` tag. The release workflow tests the built wheel and publishes it with checksums.
+Maintainers cut a release by updating the version in `pyproject.toml` and the `CHANGELOG.md` heading, then pushing a `v<version>` tag. The release workflow tests the built wheel, publishes it with checksums as a GitHub Release, and uploads the same files to PyPI through trusted publishing. No PyPI token is involved: PyPI trusts the `release.yml` workflow of this repository running in the `pypi` environment.

@@ -1,6 +1,6 @@
 # Project Brief — Surge XT MCP
 
-Status: **0.2.0 released (2026-11-29).** The original beta decisions are recorded below, followed by the scope added since. Update this file whenever the product contract changes; `PLAN.md` tracks delivery.
+Status: **0.2.1 released (2026-11-29), on GitHub and PyPI.** The original beta decisions are recorded below, followed by the scope added since. Update this file whenever the product contract changes; `PLAN.md` tracks delivery.
 
 ## Problem and users
 
@@ -33,7 +33,7 @@ Status: **0.2.0 released (2026-11-29).** The original beta decisions are recorde
 
 - Shape: local MCP server package, single-user, runs on the same machine as Surge XT (OSC over loopback by default; LAN via `SURGE_OSC_HOST`).
 - Platforms: Windows, macOS, Linux; Python 3.11+; stdio primary, Streamable HTTP optional.
-- Distribution: public GitHub repo `RandyNorthrup/surge-xt-mcp`, semver, GitHub Releases with the wheel, source archive and checksums attached by a tag-driven workflow. MCP clients install the release wheel with `uvx`. PyPI remains an owner account action. No telemetry, no update checks, no license checks. Works indefinitely if upstream services disappear.
+- Distribution: public GitHub repo `RandyNorthrup/surge-xt-mcp`, semver, GitHub Releases with the wheel, source archive and checksums attached by a tag-driven workflow, and the same files on PyPI as `surge-xt-mcp`. MCP clients run `uvx surge-xt-mcp`. No telemetry, no update checks, no license checks. Works indefinitely if upstream services disappear.
 - Signing: N/A — no binaries; users verify via Git tags/checksums. Rollback = pin a previous tag in the client config.
 
 ## Brand, accessibility, quality targets
@@ -58,8 +58,8 @@ Status: **0.2.0 released (2026-11-29).** The original beta decisions are recorde
 | Scope: everything, shipped as 0.1.0 beta | Confirmed | Owner direction |
 | License: MIT for this server; Surge XT remains GPL-3.0 | Confirmed | Owner direction 2026-11-29. No Surge code is linked or redistributed. `LICENSE` is the plain MIT text; the Surge XT notice is in `NOTICE` |
 | Repo: `RandyNorthrup/surge-xt-mcp`, public | Confirmed | Owner: repo will be public |
-| PyPI name `surge-xt-mcp` | Open (non-blocking) | Reserve at first PyPI publish; owner owns the account action |
-| Install path: release wheel through `uvx` | Confirmed | Needs only uv. No git, no build step, and each install counts toward the release download total |
+| PyPI name `surge-xt-mcp` | Confirmed | Published 2026-11-29. The owner's PyPI account trusts `release.yml` in the `pypi` environment (trusted publishing), so no token exists to store or rotate |
+| Install path: `uvx surge-xt-mcp` from PyPI | Confirmed | Needs only uv. Replaces the release-wheel URL used for 0.2.0. Documentation carries no version, so it does not go stale at each release |
 | One server per synth | Confirmed | Surge XT sends replies to one UDP port. A second server reports the conflict and binds when the port is free. Several clients share one server over Streamable HTTP |
 
 ## Production workflow expansion

@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/RandyNorthrup/surge-xt-mcp/actions/workflows/ci.yml"><img src="https://github.com/RandyNorthrup/surge-xt-mcp/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
-  <a href="https://github.com/RandyNorthrup/surge-xt-mcp/releases/latest"><img src="https://img.shields.io/github/v/release/RandyNorthrup/surge-xt-mcp?label=release&color=6e56cf" alt="Latest release"></a>
+  <a href="https://pypi.org/project/surge-xt-mcp/"><img src="https://img.shields.io/pypi/v/surge-xt-mcp?label=pypi&color=6e56cf" alt="Version on PyPI"></a>
   <a href="https://github.com/RandyNorthrup/surge-xt-mcp/releases"><img src="https://img.shields.io/github/downloads/RandyNorthrup/surge-xt-mcp/total?label=downloads&color=0ea5e9" alt="Downloads"></a>
   <a href="https://github.com/RandyNorthrup/surge-xt-mcp/stargazers"><img src="https://img.shields.io/github/stars/RandyNorthrup/surge-xt-mcp?style=flat&label=stars&color=f59e0b" alt="GitHub stars"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/RandyNorthrup/surge-xt-mcp?color=22c55e" alt="MIT license"></a>
@@ -52,14 +52,14 @@ Keep Surge XT open while you use the live tools. Patch browsing, recipes and the
 
 ### 2. Install uv
 
-The server runs through [uv](https://docs.astral.sh/uv/getting-started/installation/), which fetches it and its Python on first start. Nothing else to install.
+The server runs through [uv](https://docs.astral.sh/uv/getting-started/installation/), which fetches it from [PyPI](https://pypi.org/project/surge-xt-mcp/) together with its Python on first start. Nothing else to install.
 
 ### 3. Add the server to your MCP client
 
 Every client runs the same command:
 
 ```console
-uvx --from https://github.com/RandyNorthrup/surge-xt-mcp/releases/download/v0.2.0/surge_xt_mcp-0.2.0-py3-none-any.whl surge-xt-mcp
+uvx surge-xt-mcp
 ```
 
 Pick your client under [Add the server to your MCP client](#add-the-server-to-your-mcp-client) for the exact setup.
@@ -83,7 +83,7 @@ Most clients share one JSON shape. Where a section below says "the standard bloc
   "mcpServers": {
     "surge-xt": {
       "command": "uvx",
-      "args": ["--from", "https://github.com/RandyNorthrup/surge-xt-mcp/releases/download/v0.2.0/surge_xt_mcp-0.2.0-py3-none-any.whl", "surge-xt-mcp"]
+      "args": ["surge-xt-mcp"]
     }
   }
 }
@@ -91,7 +91,7 @@ Most clients share one JSON shape. Where a section below says "the standard bloc
 
 If Surge XT uses other OSC ports, append them to `args`: `"--osc-send-port", "48000", "--osc-recv-port", "48001"`.
 
-The `claude`, `codex`, `gemini`, `grok`, `opencode` and `code` commands below were run as written. The other entries follow each client's documentation as of November 2026.
+The `claude`, `codex`, `gemini`, `grok`, `opencode` and `code` commands below were run with these arguments against scratch configurations. The other entries follow each client's documentation as of November 2026.
 
 <details>
 <summary><strong>Claude Desktop</strong></summary>
@@ -104,7 +104,7 @@ Open **Settings → Developer → Edit Config**, add the standard block to `clau
 <summary><strong>Claude Code</strong></summary>
 
 ```console
-claude mcp add surge-xt -- uvx --from https://github.com/RandyNorthrup/surge-xt-mcp/releases/download/v0.2.0/surge_xt_mcp-0.2.0-py3-none-any.whl surge-xt-mcp
+claude mcp add surge-xt -- uvx surge-xt-mcp
 ```
 
 Add `--scope user` to use it in every project. To share it with a repository, put the standard block in `.mcp.json` at the repository root.
@@ -122,7 +122,7 @@ Add the standard block to `~/.cursor/mcp.json`, or to `.cursor/mcp.json` in a pr
 <summary><strong>VS Code (GitHub Copilot)</strong></summary>
 
 ```console
-code --add-mcp '{"name":"surge-xt","command":"uvx","args":["--from","https://github.com/RandyNorthrup/surge-xt-mcp/releases/download/v0.2.0/surge_xt_mcp-0.2.0-py3-none-any.whl","surge-xt-mcp"]}'
+code --add-mcp '{"name":"surge-xt","command":"uvx","args":["surge-xt-mcp"]}'
 ```
 
 The quotes above suit Bash and Zsh. To add it by hand, put this in `.vscode/mcp.json`, which uses a `servers` key. [Example file](examples/vscode_mcp.json)
@@ -133,7 +133,7 @@ The quotes above suit Bash and Zsh. To add it by hand, put this in `.vscode/mcp.
     "surge-xt": {
       "type": "stdio",
       "command": "uvx",
-      "args": ["--from", "https://github.com/RandyNorthrup/surge-xt-mcp/releases/download/v0.2.0/surge_xt_mcp-0.2.0-py3-none-any.whl", "surge-xt-mcp"]
+      "args": ["surge-xt-mcp"]
     }
   }
 }
@@ -147,7 +147,7 @@ Current VS Code builds also read the standard block from `.mcp.json` at the work
 <summary><strong>Codex CLI</strong></summary>
 
 ```console
-codex mcp add surge-xt -- uvx --from https://github.com/RandyNorthrup/surge-xt-mcp/releases/download/v0.2.0/surge_xt_mcp-0.2.0-py3-none-any.whl surge-xt-mcp
+codex mcp add surge-xt -- uvx surge-xt-mcp
 ```
 
 Or add it to `~/.codex/config.toml`:
@@ -155,7 +155,7 @@ Or add it to `~/.codex/config.toml`:
 ```toml
 [mcp_servers.surge-xt]
 command = "uvx"
-args = ["--from", "https://github.com/RandyNorthrup/surge-xt-mcp/releases/download/v0.2.0/surge_xt_mcp-0.2.0-py3-none-any.whl", "surge-xt-mcp"]
+args = ["surge-xt-mcp"]
 ```
 
 </details>
@@ -164,7 +164,7 @@ args = ["--from", "https://github.com/RandyNorthrup/surge-xt-mcp/releases/downlo
 <summary><strong>Gemini CLI</strong></summary>
 
 ```console
-gemini mcp add surge-xt uvx -- --from https://github.com/RandyNorthrup/surge-xt-mcp/releases/download/v0.2.0/surge_xt_mcp-0.2.0-py3-none-any.whl surge-xt-mcp
+gemini mcp add surge-xt uvx surge-xt-mcp
 ```
 
 This writes `.gemini/settings.json` in the current project, and Gemini CLI asks you to trust the folder first. Add `-s user` before the name to install it for every project. By hand, add the standard block to `~/.gemini/settings.json`.
@@ -175,7 +175,7 @@ This writes `.gemini/settings.json` in the current project, and Gemini CLI asks 
 <summary><strong>Grok CLI</strong></summary>
 
 ```console
-grok mcp add surge-xt uvx -- --from https://github.com/RandyNorthrup/surge-xt-mcp/releases/download/v0.2.0/surge_xt_mcp-0.2.0-py3-none-any.whl surge-xt-mcp
+grok mcp add surge-xt uvx surge-xt-mcp
 ```
 
 </details>
@@ -184,7 +184,7 @@ grok mcp add surge-xt uvx -- --from https://github.com/RandyNorthrup/surge-xt-mc
 <summary><strong>OpenCode</strong></summary>
 
 ```console
-opencode mcp add surge-xt -- uvx --from https://github.com/RandyNorthrup/surge-xt-mcp/releases/download/v0.2.0/surge_xt_mcp-0.2.0-py3-none-any.whl surge-xt-mcp
+opencode mcp add surge-xt -- uvx surge-xt-mcp
 ```
 
 This writes your global `opencode.jsonc`. By hand, the entry looks like this:
@@ -195,7 +195,7 @@ This writes your global `opencode.jsonc`. By hand, the entry looks like this:
   "mcp": {
     "surge-xt": {
       "type": "local",
-      "command": ["uvx", "--from", "https://github.com/RandyNorthrup/surge-xt-mcp/releases/download/v0.2.0/surge_xt_mcp-0.2.0-py3-none-any.whl", "surge-xt-mcp"]
+      "command": ["uvx", "surge-xt-mcp"]
     }
   }
 }
@@ -227,7 +227,7 @@ Add this to `settings.json` (**Settings → AI → MCP Servers → Add Local Ser
   "context_servers": {
     "surge-xt": {
       "command": "uvx",
-      "args": ["--from", "https://github.com/RandyNorthrup/surge-xt-mcp/releases/download/v0.2.0/surge_xt_mcp-0.2.0-py3-none-any.whl", "surge-xt-mcp"]
+      "args": ["surge-xt-mcp"]
     }
   }
 }
@@ -247,7 +247,7 @@ extensions:
     type: stdio
     enabled: true
     cmd: uvx
-    args: ["--from", "https://github.com/RandyNorthrup/surge-xt-mcp/releases/download/v0.2.0/surge_xt_mcp-0.2.0-py3-none-any.whl", "surge-xt-mcp"]
+    args: ["surge-xt-mcp"]
     timeout: 300
 ```
 
@@ -264,8 +264,6 @@ mcpServers:
     type: stdio
     command: uvx
     args:
-      - "--from"
-      - "https://github.com/RandyNorthrup/surge-xt-mcp/releases/download/v0.2.0/surge_xt_mcp-0.2.0-py3-none-any.whl"
       - "surge-xt-mcp"
 ```
 
@@ -302,19 +300,27 @@ Open **Settings → Agents → MCP servers**, choose **Add** and paste the stand
 <details>
 <summary><strong>Any other client</strong></summary>
 
-Register a stdio server whose command is `uvx` and whose arguments are `--from`, the wheel URL above and `surge-xt-mcp`. A client that only speaks HTTP can use the [shared server](#several-clients-at-once) at `http://127.0.0.1:8000/mcp`.
+Register a stdio server whose command is `uvx` with the single argument `surge-xt-mcp`. A client that only speaks HTTP can use the [shared server](#several-clients-at-once) at `http://127.0.0.1:8000/mcp`.
 
 </details>
+
+### Update
+
+`uvx` reuses the version it first downloaded. To move to the newest release, run this once and restart your client:
+
+```console
+uvx surge-xt-mcp@latest --version
+```
 
 ### Install once
 
 To install the server as a permanent command instead of running it through `uvx`:
 
 ```console
-uv tool install https://github.com/RandyNorthrup/surge-xt-mcp/releases/download/v0.2.0/surge_xt_mcp-0.2.0-py3-none-any.whl
+uv tool install surge-xt-mcp
 ```
 
-Then use `surge-xt-mcp` as the command, with no arguments, in any block above. `pip install` followed by the same URL works too if you manage your own Python environment.
+Then use `surge-xt-mcp` as the command, with no arguments, in any block above. `pip install surge-xt-mcp` works too if you manage your own Python environment.
 
 ## Example prompts
 
@@ -410,7 +416,7 @@ Surge XT sends replies to one port, so one server owns it. If a second client st
 To use several clients together, start one shared server:
 
 ```console
-uvx --from https://github.com/RandyNorthrup/surge-xt-mcp/releases/download/v0.2.0/surge_xt_mcp-0.2.0-py3-none-any.whl surge-xt-mcp --transport http
+uvx surge-xt-mcp --transport http
 ```
 
 Then point each client at `http://127.0.0.1:8000/mcp` as a Streamable HTTP server.
@@ -460,9 +466,9 @@ The default suite needs no synth: it uses real UDP sockets and real MCP clients 
 
 ## Roadmap
 
-- Publish to PyPI so the command shortens to `uvx surge-xt-mcp`.
 - Move to version 2 of the MCP Python SDK.
 - List the server in the MCP registry.
+- Count PyPI installs in the downloads badge once the download statistics services list the package.
 
 ## License
 

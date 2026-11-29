@@ -29,3 +29,13 @@ Other findings carried into the same task. A second MCP client's server could no
 Scope stays inside the documented OSC interface and the existing modules. The MCP SDK remains on version 1, because version 2 removes the FastMCP import. PyPI publication stays an owner account action. Existing tool names and result fields are preserved. `apply_recipe` gains an optional argument, and recipe values change.
 
 Terms: a recipe step is one `/param` write, a route is one modulation source and target, a pack is the top folder of a nested patch library. No rule in `AGENTS.md` conflicts with the work.
+
+## PyPI publishing
+
+Reviewed on 2026-11-29 from main at 98e66bd, after the owner approved publishing to PyPI. The name `surge-xt-mcp` was unclaimed on PyPI.
+
+The release must reach PyPI without a stored credential, so the job uses PyPI trusted publishing: the owner registers this repository's `release.yml` and the `pypi` environment on PyPI, and the job presents a short-lived OIDC token. Only that job gets `id-token: write`. It runs no project code. It downloads the files of the GitHub Release, checks them against `SHA256SUMS.txt` and uploads those same files, so PyPI and GitHub can never carry different builds of one version. A manual run publishes an existing release, which is also how a failed upload is retried. Files PyPI already has are skipped.
+
+PyPI shows the README outside the repository. Its two images and nine relative links would break there, and a version already uploaded cannot be replaced. The package description is therefore generated from the README with those paths rewritten to the matching release tag. The README in the repository stays relative so that it renders per branch. `twine check` guards the rendering in CI and in the release job, and a test reads the installed package's description.
+
+The README may only show commands that were run. `uvx surge-xt-mcp` cannot be run before the package exists, so the existing 0.2.0 release is published first through the manual path, the short commands are then verified against PyPI, and 0.2.1 carries the documentation that uses them. Statistics services had not listed the package on the first day, so the downloads badge keeps counting GitHub release downloads for now.
