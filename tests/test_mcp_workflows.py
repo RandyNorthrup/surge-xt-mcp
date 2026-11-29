@@ -24,6 +24,8 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.client.streamable_http import streamable_http_client
 
+from test_osc_and_server import FakeSurge
+
 
 def _python() -> str:
     return os.environ.get("SURGE_TEST_SERVER_PYTHON", sys.executable)
@@ -109,6 +111,73 @@ async def test_protocol_workflows(transport: str, tmp_path: Path) -> None:
         assert (await remote.read_resource("surge://guide")).contents
         assert (await remote.read_resource("surge://performance")).contents
         assert (await remote.get_prompt("explain_current_patch")).messages
+
+
+async def _two_servers_share(env: dict[str, str]) -> dict[str, Any]:
+    """Start a server per client, as two MCP clients do. Return the survivor's last status."""
+    if "PYTHONPATH" in os.environ:
+        env = {**env, "PYTHONPATH": os.environ["PYTHONPATH"]}
+    ready, leave = asyncio.Event(), asyncio.Event()
+    first: dict[str, Any] = {}
+
+    async def first_client() -> None:
+        async with session("stdio", env) as remote:
+            first.update(await call(remote, "surge_status"))
+            ready.set()
+            await leave.wait()
+
+    task = asyncio.create_task(first_client())
+    try:
+        await asyncio.wait_for(ready.wait(), 60)
+        assert first["connected"] and first["reply_port_mode"] == "direct", first
+        async with session("stdio", env) as remote:
+            status = await call(remote, "surge_status")
+            assert status["connected"] and status["reply_port_mode"] == "shared", status
+            assert status["current_patch"] == first["current_patch"]
+            read = await call(remote, "get_parameter", parameter="/param/a/filter/1/cutoff")
+            assert read["ok"] and isinstance(read["value"], float), read
+            # The first client goes away. The second server must carry on by itself.
+            leave.set()
+            await task
+            deadline = time.monotonic() + 15
+            while True:
+                status = await call(remote, "surge_status")
+                if status["connected"] and status["reply_port_mode"] == "direct":
+                    return status
+                assert time.monotonic() < deadline, status
+                await asyncio.sleep(0.2)
+    finally:
+        leave.set()
+        await task
+
+
+async def test_two_servers_share_one_synth() -> None:
+    synth = FakeSurge()
+    synth.start()
+    try:
+        status = await _two_servers_share(
+            {
+                "SURGE_OSC_SEND_PORT": str(synth.in_port),
+                "SURGE_OSC_RECV_PORT": str(synth.out_port),
+                "SURGE_OSC_TIMEOUT": "1",
+            }
+        )
+    finally:
+        synth.stop()
+    assert status["current_patch"] == "Factory/Test Patch" and status["listen_error"] is None
+
+
+@pytest.mark.skipif(
+    os.environ.get("SURGE_TEST_DISPOSABLE") != "1",
+    reason="Requires a disposable running Surge XT with explicit OSC ports",
+)
+async def test_two_servers_share_the_disposable_synth() -> None:
+    env = {k: os.environ[k] for k in ("SURGE_OSC_SEND_PORT", "SURGE_OSC_RECV_PORT")}
+    for key in ("SURGE_OSC_HOST", "SURGE_OSC_LISTEN_HOST"):
+        if key in os.environ:
+            env[key] = os.environ[key]
+    status = await _two_servers_share(env)
+    assert status["current_patch"] and status["osc_protocol"] == "typed"
 
 
 @pytest.mark.skipif(

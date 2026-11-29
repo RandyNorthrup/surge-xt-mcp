@@ -3,17 +3,20 @@
 import asyncio
 import concurrent.futures
 import socket
+import sys
 import threading
-from collections.abc import Iterator
+import time
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from pythonosc.dispatcher import Dispatcher
+from pythonosc.osc_message_builder import build_msg
 from pythonosc.osc_server import ThreadingOSCUDPServer
 from pythonosc.udp_client import SimpleUDPClient
 
-from surge_xt_mcp import server
+from surge_xt_mcp import osc_client, server
 from surge_xt_mcp.config import ServerConfig
 from surge_xt_mcp.osc_client import OscReply, QueryResult, SurgeOscClient
 from surge_xt_mcp.render import render_notes, render_status
@@ -214,8 +217,7 @@ def _run_cli(*args: str) -> None:
 def test_reply_port_recovers_when_another_process_releases_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from surge_xt_mcp import osc_client
-
+    """A program that is not this server holds the port and answers no request to share it."""
     fake = FakeSurge()
     fake.start()
     holder = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -225,18 +227,317 @@ def test_reply_port_recovers_when_another_process_releases_it(
         ServerConfig(osc_send_port=fake.in_port, osc_recv_port=fake.out_port, osc_timeout=1.0)
     )
     try:
-        assert osc.listen_error is not None and "second surge-xt-mcp" in osc.listen_error
+        assert osc.listen_error is not None and "did not answer" in osc.listen_error
+        assert osc.reply_mode == "unavailable"
         blocked = osc.ping()
         assert not blocked.ok and blocked.error_text == osc.listen_error
         holder.close()
         assert osc.ping().first_string() == "Factory/Test Patch"
-        assert osc.listen_error is None
+        assert osc.listen_error is None and osc.reply_mode == "direct"
     finally:
         holder.close()
         osc.close()
         fake.stop()
     assert osc.listen_error == "OSC client closed."
     assert not osc.ping().ok
+
+
+def test_reserved_reply_port_names_the_cause(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Windows refuses a port inside a range that Hyper-V or WSL reserved."""
+
+    def refuse(self: SurgeOscClient, host: str, port: int) -> None:
+        raise PermissionError(13, "An attempt was made to access a socket in a forbidden way")
+
+    monkeypatch.setattr(SurgeOscClient, "_listen", refuse)
+    osc = SurgeOscClient(ServerConfig(osc_send_port=_free_port(), osc_recv_port=_free_port()))
+    try:
+        assert osc.reply_mode == "unavailable"
+        assert "Hyper-V" in str(osc.listen_error) and "did not answer" not in str(osc.listen_error)
+        assert osc.ping().error_text == osc.listen_error
+    finally:
+        osc.close()
+
+
+def _eventually(check: Callable[[], bool], seconds: float = 4.0) -> bool:
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if check():
+            return True
+        time.sleep(0.02)
+    return check()
+
+
+def _shared(fake: FakeSurge, count: int, timeout: float = 1.0) -> list[SurgeOscClient]:
+    config = ServerConfig(
+        osc_send_port=fake.in_port, osc_recv_port=fake.out_port, osc_timeout=timeout
+    )
+    return [SurgeOscClient(config) for _ in range(count)]
+
+
+def _kill(osc: SurgeOscClient) -> None:
+    """End a client the way a killed process ends: the socket goes, and nobody is told."""
+    listener = osc._server
+    assert listener is not None
+    listener.shutdown()
+    listener.server_close()
+    osc._server = None
+
+
+def test_servers_on_one_machine_share_the_reply_port() -> None:
+    fake = FakeSurge()
+    fake.start()
+    clients = _shared(fake, 3)
+    first, second, third = clients
+    try:
+        assert [osc.reply_mode for osc in clients] == ["direct", "shared", "shared"]
+        assert all(osc.listen_error is None for osc in clients) and first.reply_guests == 2
+        for osc in clients:
+            assert osc.ping().first_string() == "Factory/Test Patch"
+            assert osc.query("/param/a/filter/1/cutoff").first_float() == pytest.approx(0.42)
+        # A change Surge XT announces reaches every server once.
+        cursors = [osc.changes("", "/param/external", 5, 0)["next_cursor"] for osc in clients]
+        fake.reply.send_message("/param/external", [0.5, "50 %"])
+        for osc, cursor in zip(clients, cursors, strict=True):
+            page = osc.changes(str(cursor), "/param/external", 5, 1.0)
+            assert [event["args"] for event in page["events"]] == [(0.5, "50 %")]
+        # The owner closes: one guest binds the port and the other joins it.
+        first.close()
+        assert _eventually(
+            lambda: sorted(osc.reply_mode for osc in (second, third)) == ["direct", "shared"]
+        )
+        for osc in (second, third):
+            assert osc.ping().first_string() == "Factory/Test Patch"
+        # A guest that closes gives its place back.
+        owner, guest = sorted((second, third), key=lambda osc: osc.reply_mode)
+        guest.close()
+        assert _eventually(lambda: owner.reply_guests == 0)
+        assert owner.ping().ok and not guest.ping().ok
+    finally:
+        for osc in clients:
+            osc.close()
+        fake.stop()
+
+
+def test_guest_binds_the_port_when_the_owner_dies(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(osc_client, "_RELAY_RENEW_SECONDS", 0.1)
+    fake = FakeSurge()
+    fake.start()
+    owner, guest = _shared(fake, 2)
+    try:
+        assert guest.reply_mode == "shared"
+        _kill(owner)
+        assert _eventually(lambda: guest.reply_mode == "direct")
+        assert guest.ping().first_string() == "Factory/Test Patch"
+    finally:
+        guest.close()
+        owner.close()
+        fake.stop()
+
+
+def test_unanswered_query_has_the_owner_checked_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    # With renewal this far apart, only the failed query below can start the check.
+    monkeypatch.setattr(osc_client, "_RELAY_RENEW_SECONDS", 60.0)
+    fake = FakeSurge()
+    fake.start()
+    owner, guest = _shared(fake, 2)
+    try:
+        assert guest.ping().ok
+        _kill(owner)
+        assert not guest.query("/patch", timeout=0.2).ok
+        assert _eventually(lambda: guest.reply_mode == "direct")
+        after = guest.ping()
+        assert after.first_string() == "Factory/Test Patch", after.replies
+    finally:
+        guest.close()
+        owner.close()
+        fake.stop()
+
+
+def test_guest_keeps_listening_while_the_owner_is_silent(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An owner that stops answering still holds the port. The guest waits and rejoins."""
+    monkeypatch.setattr(osc_client, "_RELAY_RENEW_SECONDS", 0.1)
+    monkeypatch.setattr(osc_client, "_RELAY_TAKEOVER_SECONDS", 0.2)
+    fake = FakeSurge()
+    fake.start()
+    owner, guest = _shared(fake, 2)
+    try:
+        held = owner._server
+        assert held is not None
+        held.shutdown()  # the socket stays bound, and nothing reads it
+        assert _eventually(lambda: guest.reply_mode == "unavailable")
+        assert "gone or silent" in str(guest.listen_error)
+        silent = guest.ping()
+        assert not silent.ok and silent.error_text == guest.listen_error
+        # The owner answers again. The guest notices without being called.
+        owner._serve(held)
+        assert _eventually(lambda: guest.reply_mode == "shared")
+        assert guest.listen_error is None
+        assert guest.ping().first_string() == "Factory/Test Patch"
+    finally:
+        guest.close()
+        owner.close()
+        fake.stop()
+    assert guest.listen_error == "OSC client closed."
+
+
+def test_listen_host_must_be_ipv4() -> None:
+    """Surge XT sends OSC over IPv4, so an IPv6 reply address could never hear it."""
+    osc = SurgeOscClient(
+        ServerConfig(osc_send_port=_free_port(), osc_recv_port=_free_port(), osc_listen_host="::1")
+    )
+    try:
+        assert osc.reply_mode == "unavailable"
+        assert "IPv4" in str(osc.listen_error) and "'::1'" in str(osc.listen_error)
+        assert osc.ping().error_text == osc.listen_error
+    finally:
+        osc.close()
+    for host, local in (("0.0.0.0", "127.0.0.1"), ("localhost", "127.0.0.1"), ("::", None)):
+        assert osc_client._reachable(host) == local
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows reports closed ports on receive")
+def test_send_to_a_closed_port_does_not_fail_the_next_receive(peer: FakeSurge) -> None:
+    """A copy or request sent to a process that has gone must not cost the listener a receive."""
+
+    def receives_after_dead_send(listener: socket.socket) -> bool:
+        listener.settimeout(1.0)
+        listener.sendto(b"copy", ("127.0.0.1", _free_port()))
+        time.sleep(0.05)
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as other:
+            other.sendto(b"reply", listener.getsockname())
+        try:
+            return listener.recvfrom(64)[0] == b"reply"
+        except ConnectionResetError:
+            return False
+
+    ours = server.client()._listen("127.0.0.1", 0)
+    try:
+        assert receives_after_dead_send(ours.socket)
+    finally:
+        ours.server_close()
+    # An ordinary socket shows what the listener is protected from.
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as plain:
+        plain.bind(("127.0.0.1", 0))
+        assert not receives_after_dead_send(plain)
+
+
+def test_reply_port_is_not_shared_between_different_synths() -> None:
+    fake = FakeSurge()
+    fake.start()
+    (owner,) = _shared(fake, 1)
+    other = SurgeOscClient(
+        ServerConfig(osc_send_port=_free_port(), osc_recv_port=fake.out_port, osc_timeout=0.3)
+    )
+    try:
+        assert other.reply_mode == "unavailable" and owner.reply_guests == 0
+        assert f"it controls the Surge XT at 127.0.0.1:{fake.in_port}" in str(other.listen_error)
+        assert not other.ping().ok
+    finally:
+        other.close()
+        owner.close()
+        fake.stop()
+
+
+def test_status_reports_how_the_reply_port_is_held(peer: FakeSurge) -> None:
+    status = server.surge_status()
+    assert status["connected"] and status["listen_error"] is None
+    assert status["reply_port_mode"] == "direct" and status["reply_port_guests"] == 0
+    (guest,) = _shared(peer, 1)
+    try:
+        assert guest.reply_mode == "shared"
+        assert server.surge_status()["reply_port_guests"] == 1
+    finally:
+        guest.close()
+    readme = (Path(__file__).parents[1] / "README.md").read_text(encoding="utf8")
+    assert "`reply_port_mode`" in readme and "`direct`" in readme and "`shared`" in readme
+
+
+def test_only_this_machine_may_ask_for_copies(peer: FakeSurge) -> None:
+    osc = server.client()
+    ask = ("127.0.0.1", peer.in_port)
+    assert osc._on_message(("192.0.2.7", 4000), "/surge-xt-mcp/relay", *ask) is None
+    assert osc.reply_guests == 0
+    assert osc._on_message(("127.0.0.1", 4000), "/surge-xt-mcp/relay", *ask) == (
+        "/surge-xt-mcp/relay/ok",
+        osc_client._RELAY_LEASE_SECONDS,
+    )
+    assert osc.reply_guests == 1
+    assert osc._on_message(("127.0.0.1", 4000), "/surge-xt-mcp/relay/bye") is None
+    assert osc.reply_guests == 0
+    # Nothing a guest says is taken for a message from Surge XT.
+    cursor = server.poll_osc_changes()["next_cursor"]
+    osc._on_message(("127.0.0.1", 4000), "/surge-xt-mcp/relay/ok", 6.0)
+    assert server.poll_osc_changes(cursor)["events"] == []
+
+
+def test_guest_that_stops_asking_is_dropped(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(osc_client, "_RELAY_LEASE_SECONDS", 0.5)
+    fake = FakeSurge()
+    fake.start()
+    (owner,) = _shared(fake, 1)
+    guest = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    guest.bind(("127.0.0.1", 0))
+    guest.settimeout(1.0)
+    try:
+        request = build_msg("/surge-xt-mcp/relay", ("127.0.0.1", fake.in_port)).dgram
+        guest.sendto(request, ("127.0.0.1", fake.out_port))
+        assert guest.recvfrom(4096)[0].startswith(b"/surge-xt-mcp/relay/ok")
+        fake.reply.send_message("/param/external", [0.1, "10 %"])
+        assert guest.recvfrom(4096)[0].startswith(b"/param/external")
+        time.sleep(0.8)
+        fake.reply.send_message("/param/external", [0.2, "20 %"])
+        guest.settimeout(0.3)
+        with pytest.raises(TimeoutError):
+            guest.recvfrom(4096)
+        assert owner.reply_guests == 0
+    finally:
+        guest.close()
+        owner.close()
+        fake.stop()
+
+
+def test_repeated_readback_is_not_reported_as_a_change(peer: FakeSurge) -> None:
+    """Servers sharing a port hear each other's reads. Only a new value is a change."""
+    osc = server.client()
+    cursor = server.poll_osc_changes()["next_cursor"]
+    for value in (0.5, 0.5, 0.7, 0.7, 0.5):
+        osc._on_message(("127.0.0.1", 1234), "/param/macro/2", value, "Macro 2")
+    for _ in range(2):  # a patch load is an event, never a repeat
+        osc._on_message(("127.0.0.1", 1234), "/patch/load", "Factory/Again")
+    events = server.poll_osc_changes(cursor)["events"]
+    assert [event["args"][0] for event in events] == [
+        0.5,
+        0.7,
+        0.5,
+        "Factory/Again",
+        "Factory/Again",
+    ]
+    # What this server read itself is its baseline, for one control and for a full dump.
+    assert osc.query("/param/a/filter/1/cutoff").ok and osc.query("/all_params").ok
+    cursor = server.poll_osc_changes()["next_cursor"]
+    peer.reply.send_message("/param/a/filter/1/cutoff", [0.42, "1.20 kHz"])
+    peer.reply.send_message("/param/macro/1", [0.2, "Macro"])
+    peer.reply.send_message("/param/macro/1", [0.3, "Macro"])
+    page = server.poll_osc_changes(cursor, "/param/", 5, 1.0)
+    assert [event["address"] for event in page["events"]] == ["/param/macro/1"]
+    assert page["events"][0]["args"][0] == pytest.approx(0.3)
+    # A full dump is a read too. A value it finds changed is reported, never swallowed.
+    dumped = server.poll_osc_changes(page["next_cursor"])
+    assert osc.query("/all_params").ok
+    dumped = server.poll_osc_changes(dumped["next_cursor"], "/param/macro/1")
+    assert [(event["source"], event["args"][1]) for event in dumped["events"]] == [
+        ("readback", "Macro")
+    ]
+    assert dumped["events"][0]["args"][0] == pytest.approx(0.2)
+    # Surge XT 1.3.0 answers in text. A push and a read of one value compare as equal.
+    legacy = QueryResult("/param/a/old", [OscReply("/param/a/old", ("Cutoff 0.5 (normalized)",))])
+    with osc._condition:
+        osc._record_snapshot(legacy)
+    cursor = server.poll_osc_changes()["next_cursor"]
+    osc._on_message(("127.0.0.1", 1234), "/param/a/old", "Cutoff 0.5 (normalized)")
+    osc._on_message(("127.0.0.1", 1234), "/param/a/old", "Cutoff 0.6 (normalized)")
+    texts = [event["args"] for event in server.poll_osc_changes(cursor)["events"]]
+    assert texts == [("Cutoff 0.6 (normalized)",)]
 
 
 @pytest.fixture
@@ -480,6 +781,8 @@ def test_query_deadline_includes_wait_for_other_request(peer: FakeSurge) -> None
 def test_legacy_patch_query_error_reports_upgrade(monkeypatch: pytest.MonkeyPatch) -> None:
     class OlderSurge:
         listen_error = None
+        reply_mode = "direct"
+        reply_guests = 0
 
         def ping(self) -> QueryResult:
             return QueryResult("/patch", [OscReply("/error", ("No query available for 'patch'",))])

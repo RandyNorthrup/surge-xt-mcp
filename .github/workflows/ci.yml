@@ -12,12 +12,17 @@ jobs:
   test:
     name: py${{ matrix.python }} / ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    # Without a cached Surge XT player the synth leg builds one first, in about four minutes.
+    timeout-minutes: ${{ matrix.synth && 30 || 15 }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         python: ["3.11", "3.12", "3.13", "3.14"]
+        include:
+          - os: macos-latest
+            python: "3.12"
+            synth: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -42,10 +47,43 @@ jobs:
           uv run --no-sync python -I -c "from pathlib import Path; import sysconfig, surge_xt_mcp; assert Path(surge_xt_mcp.__file__).is_relative_to(sysconfig.get_path('purelib'))"
       - name: Test installed package
         run: uv run --no-sync pytest
+      - name: Restore the Surge XT player
+        id: player
+        if: matrix.synth
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: surge-player
+          key: surge-xt-cli-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tests/build-surge-xt-cli.sh') }}
+      - name: Build the Surge XT player
+        if: matrix.synth && steps.player.outputs.cache-hit != 'true'
+        run: |
+          log="$RUNNER_TEMP/surge-xt-build.log"
+          bash tests/build-surge-xt-cli.sh "$RUNNER_TEMP/surge-xt" > "$log" 2>&1 || { tail -200 "$log"; exit 1; }
+          mkdir surge-player
+          cp "$(tail -1 "$log")" surge-player/surge-xt-cli
+      - name: Save the Surge XT player
+        if: matrix.synth && steps.player.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: surge-player
+          key: ${{ steps.player.outputs.cache-primary-key }}
       - name: Exercise the native Surge XT instrument
-        if: matrix.os == 'macos-latest' && matrix.python == '3.12'
-        run: bash tests/native-macos.sh
+        if: matrix.synth
+        run: bash tests/native-macos.sh "$PWD/surge-player/surge-xt-cli"
       - name: Audit dependencies
         run: |
           uv export --locked --no-dev --no-emit-project --format requirements-txt -o audit-requirements.txt
           uvx pip-audit --no-deps --disable-pip -r audit-requirements.txt
+
+  # One stable check for branch protection, whatever the matrix above contains.
+  result:
+    name: CI result
+    if: always()
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require every job in the matrix to pass
+        env:
+          RESULT: ${{ needs.test.result }}
+        run: test "$RESULT" = success

@@ -411,9 +411,9 @@ Command-line flags override the matching variables: `--osc-host`, `--osc-send-po
 
 ### Several clients at once
 
-Surge XT sends replies to one port, so one server owns it. If a second client starts its own server, that server's live tools report that the reply port is taken. It binds the port on its next call once the port is free.
+Every MCP client can start its own server. Surge XT sends its replies to one port, so the first server to start owns that port and passes a copy of each reply to the other servers on the same machine. When it exits, one of the others takes the port over. `surge_status` reports `reply_port_mode` as `direct` for the owner and `shared` for the rest.
 
-To use several clients together, start one shared server:
+A client on another machine, or one that only speaks HTTP, can use one shared server instead:
 
 ```console
 uvx surge-xt-mcp --transport http
@@ -426,7 +426,8 @@ Then point each client at `http://127.0.0.1:8000/mcp` as a Streamable HTTP serve
 | Symptom | What to do |
 | --- | --- |
 | `No reply from Surge XT` | Open Surge XT and enable both OSC In and OSC Out in **Menu → OSC Settings**. The two ports must match the server's. Ask the assistant to run `surge_doctor`. |
-| `Could not bind OSC reply port` | Another program holds the port, usually a second copy of this server started by another client. Close that client or [share one server](#several-clients-at-once). |
+| `Could not bind OSC reply port` | A program that does not share the port holds it. Servers from 0.2.1 on share it with each other, so [update](#update) and restart any client that still runs an older one. For any other program, close it or pick another pair of ports. |
+| `surge-xt-cli` exits while notes play | The command-line player in the 1.3.4 release runs OSC notes on two threads at once. The standalone application and the plug-ins do not. To run headless, build the player with the upstream fix: [`tests/build-surge-xt-cli.sh`](tests/build-surge-xt-cli.sh). |
 | Ports refuse to open on Windows | Hyper-V and WSL can reserve the default ports. Pick a free pair such as `48000` and `48001` in Surge XT and pass `--osc-send-port` and `--osc-recv-port`. [Details](docs/OSC.md#setup) |
 | The client cannot find `uvx` | Desktop apps do not always see your shell's `PATH`. Use the full path to `uvx` as the command. |
 | Tools report `sent` but you hear nothing | Notes have no receipt in OSC. Check Surge XT's audio output, or the track's input monitoring in your DAW. |

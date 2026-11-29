@@ -166,7 +166,9 @@ def _osc_error_hint() -> str:
 
 @tool("Check the Surge XT connection", read_only=True)
 def surge_status() -> dict[str, object]:
-    """Report server config, OSC reachability, current patch, and render availability."""
+    """Report server config, OSC reachability, current patch, and render availability.
+    reply_port_mode is direct when this server owns Surge XT's reply port. It is shared when
+    another server on this machine owns the port and passes the replies on."""
     synth = client()
     result = synth.ping()
     patch = result.first_string() if result.ok else None
@@ -188,7 +190,9 @@ def surge_status() -> dict[str, object]:
         "osc_host": _config.osc_host,
         "osc_send_port": _config.osc_send_port,
         "osc_recv_port": _config.osc_recv_port,
-        "listen_error": client().listen_error,
+        "listen_error": synth.listen_error,
+        "reply_port_mode": synth.reply_mode,
+        "reply_port_guests": synth.reply_guests,
         "current_patch": patch,
         "osc_protocol": protocol,
         "last_observed_patch": synth.patch_notification()[1]
@@ -1124,9 +1128,17 @@ def describe_patch(both_scenes: bool = False) -> dict[str, object]:
     active = "b" if rows.get("/param/global/active_scene", {}).get("value") else "a"
     scenes = ("a", "b") if both_scenes or mode else (active,)
     listing = list_modulations()
-    routes = listing["routes"] if listing["ok"] and isinstance(listing["routes"], list) else []
+    listed = bool(listing["ok"]) and isinstance(listing["routes"], list)
+    routes: list[dict[str, object]] = listing["routes"] if listed else []  # type: ignore[assignment]
+    effects = _describe_effects(rows)
+    # A section that could not be read is named, so an empty list is never mistaken for it.
+    incomplete = [] if listed else ["modulation"]
+    if any(effect["bypassed"] is None for effect in effects):
+        incomplete.append("effect bypass")
     return {
         "ok": True,
+        "complete": not incomplete,
+        "incomplete": incomplete,
         "patch": patch,
         "name": reported.stem if reported else None,
         "category": reported.parent.name if reported else None,
@@ -1137,14 +1149,14 @@ def describe_patch(both_scenes: bool = False) -> dict[str, object]:
         "volume": shown("/param/global/volume"),
         "fx_bypass": shown("/param/fx/chain_bypass"),
         "scenes": {scene: _describe_scene(rows, scene) for scene in scenes},
-        "effects": _describe_effects(rows),
+        "effects": effects,
         "macros": [
             {"macro": number, "value": row.get("value"), "display": row.get("display")}
             for number in range(1, 9)
             if (row := rows.get(f"/param/macro/{number}")) is not None
         ],
-        "modulation": routes,
-        "modulation_error": None if listing["ok"] else listing.get("error"),
+        "modulation": routes if listed else None,
+        "modulation_error": None if listed else listing.get("error"),
         "lfos": _describe_lfos(rows, routes),
         "observed": len(rows),
         "note": (
@@ -1342,6 +1354,7 @@ def apply_recipe(
             }
         )
     unrouted = [route for route in routed if not route["ok"]]
+    unconfirmed = [route for route in routed if route["ok"] and not route["verified"]]
     error = None
     if failures:
         error = "Some edits were unconfirmed. Inspect failures with get_parameter."
@@ -1355,6 +1368,12 @@ def apply_recipe(
         "failures": failures,
         "modulations": routed,
         "error": error,
+        "warning": (
+            f"{len(unconfirmed)} modulation route(s) were sent but this synth cannot read them "
+            "back. Check them in Surge XT."
+            if unconfirmed
+            else None
+        ),
         "tip": "Audition with play_chord, then save_patch if it sounds right.",
     }
 

@@ -12,11 +12,24 @@ All notable changes to this project are documented here. Format follows
 
 - The package is on [PyPI](https://pypi.org/project/surge-xt-mcp/). `uvx surge-xt-mcp` fetches and runs it, and `uv tool install surge-xt-mcp` or `pip install surge-xt-mcp` installs it permanently.
 - The release workflow publishes each tagged release to PyPI through trusted publishing. It uploads the checksummed files of the GitHub Release, and no PyPI credential is stored in the repository. Running the workflow by hand publishes an existing release.
+- Servers started by several MCP clients on one machine share Surge XT's reply port. The first server owns the port and passes a copy of each reply to the others, and one of them takes the port over when the owner exits. Before, only the first client's live tools worked. `surge_status` reports `reply_port_mode` and `reply_port_guests`. [How it works](docs/OSC.md#one-reply-port-several-servers)
 
 ### Changed
 
 - The README and the example configurations install from PyPI. Client setup no longer carries a release URL or a version.
 - The package description shown on PyPI links to the files and images of the matching release tag, so they work outside the repository.
+- `describe_patch` adds `complete` and `incomplete`. When the modulation dump or an effect's bypass state cannot be read, that section is named and `modulation` is null instead of an empty list.
+- `apply_recipe` adds a `warning` when an older synth accepted a modulation route that it cannot read back.
+- `poll_osc_changes` reports a pushed parameter, wavetable, tuning or patch value only when it differs from the value last seen at that address. Servers that share a reply port hear each other's readback, and that is not a change.
+
+### Fixed
+
+- A chord or poly request no longer keeps a mono family's glide, and a mono request keeps a requested glide in fingered mode.
+- "Sub pad" is a pad with a sub-oscillator instead of a bass, "basses" selects the bass family, and a wide request on a bell adds a chorus, because its FM oscillator has no unison voices.
+- A recipe step for a time below Surge XT's shortest envelope stage says so instead of naming a value the synth cannot show.
+- `patch_info` reads older patches whose names contain Latin-1 characters, and refuses a file that declares a document type.
+- The publishing job uploads only the packages listed in `SHA256SUMS.txt`, never another file attached to the release.
+- The synth tests no longer lose the synth at random. The command-line player in the Surge XT 1.3.4 release runs OSC notes on two threads at once. The tests now run against a player built from the same source with the upstream fix, and `tests/build-surge-xt-cli.sh` builds it for anyone who runs Surge XT headless.
 
 ## [0.2.0] - 2026-11-29
 

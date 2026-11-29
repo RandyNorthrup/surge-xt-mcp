@@ -27,7 +27,7 @@ Product contract: [`PROJECT_BRIEF.md`](PROJECT_BRIEF.md). This file records arch
 - Scope: all modules above, 20+ tools, resources/prompts, tests, CI, README/banner/social assets, examples.
 - Acceptance: pytest green (catalog/recipes negative cases, temp-library scan, fake-Surge OSC round-trip, MCP registry ≥18 tools); ruff + mypy strict green; server lists tools via MCP client; README commands executed.
 - Red drills: invalid note names rejected; unknown parameters rejected; recipe values clamped; OSC timeout reported (not faked) when no Surge replies; render without surgepy reports unavailable.
-- Gates: `uv run pytest`, `uv run ruff check`, `uv run ruff format --check`, `uv run mypy`. Deferred with reason: gitleaks/semgrep/pip-audit binaries not installed locally — CI runs pip-audit; secret scanning enabled via GitHub. Owner: maintainer; due: first release hardening.
+- Gates: `uv run pytest`, `uv run ruff check`, `uv run ruff format --check`, `uv run mypy`. Security gates since 0.2.1: `uvx pip-audit` on the locked runtime requirements in CI and locally, `gitleaks git` on the history, and on GitHub CodeQL with the security and quality queries for Python and the workflows, secret scanning with push protection, and Dependabot alerts and security updates.
 
 ### M2 — Live-catalog hardening (v0.1.x)
 

@@ -1,6 +1,6 @@
 # PyPI publishing verification
 
-Checked on November 29, 2026. The package is published as [`surge-xt-mcp` on PyPI](https://pypi.org/project/surge-xt-mcp/). Earlier record: [0.2.0 release verification](release-0.2.0.md).
+Checked on November 29, 2026. The package is published as [`surge-xt-mcp` on PyPI](https://pypi.org/project/surge-xt-mcp/). The tests of the 0.2.1 code are in the [0.2.1 release verification](release-0.2.1.md).
 
 ## How a release reaches PyPI
 
@@ -17,17 +17,14 @@ When a version tag is pushed, the release workflow builds and tests the wheel an
 | Install from PyPI | `uvx surge-xt-mcp --version`, `uvx surge-xt-mcp@latest --version`, `uv tool install surge-xt-mcp` and `pip install surge-xt-mcp` each produced a working `surge-xt-mcp 0.2.0`. |
 | Client commands in the README | `claude mcp add`, `codex mcp add`, `gemini mcp add`, `grok mcp add`, `opencode mcp add` and `code --add-mcp` were each run with the README's arguments against scratch configuration. Each wrote an entry that launches `uvx surge-xt-mcp`. |
 | Package description for 0.2.1 | The built wheel's description has no relative link or image. Its images point at `raw.githubusercontent.com/…/v0.2.1/assets/` and its links at `…/blob/v0.2.1/`. `twine check --strict` passed for the wheel and the source archive. |
-| Windows, Python 3.12.14, built 0.2.1 wheel installed, disposable Surge XT 1.3.4 CLI, real surgepy | 150 passed, 1 skipped. The skipped test measures audio in an isolated JACK graph on Linux. |
-| Windows, Python 3.11, 3.12, 3.13 and 3.14, no synth | 147 passed and 4 opt-in synth tests skipped on each. |
-| Static and supply chain | Ruff lint, Ruff format, strict mypy and actionlint passed. `pip-audit` found no known vulnerabilities in the locked runtime requirements. |
-| Regression sensitivity | Five injected defects each failed the test that guards them, including a wheel rebuilt without the link rewrite. [Drill transcript](release-drills.md) |
+| Publishing step with a planted asset | With an extra wheel and a text file added to a copy of the v0.2.0 release files, only the two packages named in `SHA256SUMS.txt` reached the upload folder. |
+| Description drill | A wheel rebuilt without the link rewrite failed the package-description test, and the restored build passed. [Drill transcript](release-drills.md) |
 
-## Limits of this evidence
+## Scope of this record
 
-- The tag-triggered path, where the build job hands over to the publishing job, runs for the first time with `v0.2.1`. The manual path exercised the same publishing job.
-- The 0.2.0 page on PyPI shows that release's README, whose two images and nine relative links do not resolve outside the repository. A published version cannot be replaced, so 0.2.1 carries the corrected description.
-- Download statistics services had not listed the package on its first day. The README's downloads badge therefore still counts GitHub release downloads.
-- An independent Grok review of the source and of this change was still running when these checks were recorded. Its outcome is on the pull request.
+- The publishing job was exercised through the manual path, which is the same job a tag starts.
+- The README's downloads badge counts GitHub release downloads. The PyPI statistics services list a new package a day or more after its first release.
+- Grok CLI read the publishing change with read-only tools. Its point about the publishing job led to the planted-asset check above: the job now uploads only the files named in `SHA256SUMS.txt`. Its other points concerned the server code and are listed in the [0.2.1 release verification](release-0.2.1.md).
 
 ## Repeat the checks
 

@@ -1,21 +1,33 @@
 """OSC bridge to a running Surge XT instance.
 
 Queries share a single reply port. Only the active query collects matching messages.
+
+Surge XT sends every reply to one UDP port, and only one process can bind it. The first server
+to start owns the port. A server that finds it taken asks the owner for a copy of each datagram
+from Surge XT, renews that request while it runs, and binds the port itself when the owner is
+gone. Requests are honored for this machine only.
 """
 
 from __future__ import annotations
 
+import contextlib
+import ctypes
 import errno
+import ipaddress
 import math
 import re
 import socket
+import sys
 import threading
 import time
 import uuid
 from collections import OrderedDict, deque
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Any
 
 from pythonosc.dispatcher import Dispatcher
+from pythonosc.osc_message_builder import build_msg
 from pythonosc.osc_server import BlockingOSCUDPServer
 from pythonosc.udp_client import SimpleUDPClient
 
@@ -101,12 +113,89 @@ class QueryResult:
 
 
 _EVENT_HISTORY = 512
+_OBSERVED_LIMIT = 4096  # last values seen, enough for every control of a patch
 _BULK_LIMIT = 8192
 _RECEIVE_BUFFER_BYTES = 4 * 1024 * 1024
 _QUIET_SECONDS = 0.075
 _BULK_QUIET_SECONDS = 0.25
 _REBIND_SECONDS = 2.0
 _WINDOWS_ADDRESS_IN_USE = 10048
+
+# Messages between servers on one machine that share a reply port. Surge XT sends none of these.
+_RELAY = "/surge-xt-mcp/relay"  # guest to owner: copy the replies to me. Sent again to renew.
+_RELAY_OK = f"{_RELAY}/ok"  # owner to guest: you are on the list for this many seconds
+_RELAY_REFUSED = f"{_RELAY}/refused"  # owner to guest, with the reason
+_RELAY_BYE = f"{_RELAY}/bye"  # either side is closing
+_RELAY_PREFIX = _RELAY.encode()
+_RELAY_LEASE_SECONDS = 6.0
+_RELAY_RENEW_SECONDS = 1.5
+_RELAY_ANSWER_SECONDS = 0.25
+_RELAY_RENEW_ATTEMPTS = 2
+_RELAY_TAKEOVER_SECONDS = 1.0
+_RELAY_GUESTS = 32
+_STATE_PREFIXES = ("/param/", "/wavetable/", "/tuning/")
+_SIO_UDP_CONNRESET = 0x9800000C
+
+
+def _reachable(host: str) -> str | None:
+    """The IPv4 address at which a process on this machine reaches a listener bound to host.
+
+    None when host is neither an IPv4 address nor a name for one. Surge XT sends OSC over IPv4.
+    """
+    try:
+        found = socket.getaddrinfo(host, None, family=socket.AF_INET, type=socket.SOCK_DGRAM)
+        address = ipaddress.IPv4Address(str(found[0][4][0]))
+    except (OSError, ValueError, IndexError):
+        return None
+    return "127.0.0.1" if address.is_unspecified else str(address)
+
+
+def _ignore_port_unreachable(sock: socket.socket) -> None:
+    """Keep Windows from failing a receive because an earlier send found a closed port.
+
+    A reply listener also sends: copies to guests, or requests to an owner. Windows reports each
+    such datagram that reached a closed port as a connection reset on the socket's next receive.
+    """
+    if sys.platform == "win32":
+        off, returned = ctypes.c_ulong(0), ctypes.c_ulong(0)
+        ctypes.windll.ws2_32.WSAIoctl(
+            ctypes.c_size_t(sock.fileno()),
+            _SIO_UDP_CONNRESET,
+            ctypes.byref(off),
+            ctypes.sizeof(off),
+            None,
+            0,
+            ctypes.byref(returned),
+            None,
+            None,
+        )
+
+
+def _comparable(address: str, args: tuple[object, ...]) -> tuple[object, ...]:
+    """The form in which values are compared. A 1.3.0 text reply is reduced as readback is."""
+    if address.startswith("/param/") and (legacy := legacy_parameter(args)):
+        return legacy[:2]
+    return args
+
+
+class _ReplyServer(BlockingOSCUDPServer):
+    """Reply listener that shows each raw datagram to the client before it is decoded."""
+
+    def __init__(
+        self,
+        address: tuple[str, int],
+        dispatcher: Dispatcher,
+        copy: Callable[[bytes, socket.socket, tuple[str, int]], None],
+    ) -> None:
+        self._copy = copy
+        super().__init__(address, dispatcher, family=socket.AF_INET)
+
+    def verify_request(self, request: Any, client_address: Any) -> bool:
+        if not super().verify_request(request, client_address):
+            return False
+        data, listener = request
+        self._copy(data, listener, (client_address[0], client_address[1]))
+        return True
 
 
 def _matches(target: str, address: str) -> bool:
@@ -142,47 +231,38 @@ class SurgeOscClient:
         self._last_patch: str | None = None
         self._legacy_protocol: bool | None = None
         self._next_protocol_probe = 0.0
-        self._server: BlockingOSCUDPServer | None = None
+        self._server: _ReplyServer | None = None
         self._thread: threading.Thread | None = None
         self._listen_error: str | None = None
         self._bind_lock = threading.Lock()
         self._next_bind = 0.0
         self._closed = False
+        self._local_ip = _reachable(config.osc_listen_host)
+        # Owner side: servers that asked for copies, with the time each request runs out.
+        self._guests: dict[tuple[str, int], float] = {}
+        self._guests_lock = threading.Lock()
+        # Guest side: the server that owns the reply port and passes Surge XT's replies on.
+        self._owner: tuple[str, int] | None = None
+        self._owner_left = False
+        self._answered = threading.Event()
+        self._refusal: str | None = None
+        self._wake = threading.Event()
         self._dispatcher = Dispatcher(strict_timing=False)
         self._dispatcher.set_default_handler(self._on_message, needs_reply_address=True)
         self._bind()
 
-    def _bind(self) -> None:
-        config = self._config
-        listener: BlockingOSCUDPServer | None = None
+    def _listen(self, host: str, port: int) -> _ReplyServer:
+        listener = _ReplyServer((host, port), self._dispatcher, self._copy_to_guests)
         try:
-            listener = BlockingOSCUDPServer(
-                (config.osc_listen_host, config.osc_recv_port), self._dispatcher
-            )
             listener.socket.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, _RECEIVE_BUFFER_BYTES)
-        except OSError as exc:
-            if listener is not None:
-                listener.server_close()
-            in_use = (
-                exc.errno == errno.EADDRINUSE
-                or getattr(exc, "winerror", None) == _WINDOWS_ADDRESS_IN_USE
-            )
-            cause = (
-                "Another program holds it, often a second surge-xt-mcp started by another MCP "
-                "client. Close that client or share one server over Streamable HTTP "
-                "(MCP_TRANSPORT=http). "
-                if in_use
-                else ""
-            )
-            self._listen_error = (
-                f"Could not bind OSC reply port {config.osc_recv_port}: {exc}. {cause}"
-                "Free the port or configure SURGE_OSC_LISTEN_HOST and SURGE_OSC_RECV_PORT. "
-                "The bind is retried on later calls."
-            )
-            self._next_bind = time.monotonic() + _REBIND_SECONDS
-            return
+            _ignore_port_unreachable(listener.socket)
+        except OSError:
+            listener.server_close()
+            raise
+        return listener
+
+    def _serve(self, listener: _ReplyServer) -> None:
         self._server = listener
-        self._listen_error = None
         self._thread = threading.Thread(
             target=listener.serve_forever,
             kwargs={"poll_interval": 0.05},
@@ -190,6 +270,161 @@ class SurgeOscClient:
             daemon=True,
         )
         self._thread.start()
+
+    def _retire(self, listener: _ReplyServer) -> None:
+        """Stop a listener. Never call this on the listener's own thread."""
+        listener.shutdown()
+        listener.server_close()
+        if self._server is listener:
+            self._server = None
+
+    def _bind(self) -> None:
+        config = self._config
+        self._owner = None
+        self._owner_left = False
+        self._refusal = None
+        if self._local_ip is None:
+            self._listen_error = (
+                "SURGE_OSC_LISTEN_HOST must be an IPv4 address or a name for one, not "
+                f"{config.osc_listen_host!r}. Surge XT sends OSC over IPv4."
+            )
+            self._next_bind = math.inf
+            return
+        try:
+            listener = self._listen(config.osc_listen_host, config.osc_recv_port)
+        except OSError as exc:
+            in_use = (
+                exc.errno == errno.EADDRINUSE
+                or getattr(exc, "winerror", None) == _WINDOWS_ADDRESS_IN_USE
+            )
+            if in_use and self._join(self._local_ip):
+                self._listen_error = None
+                return
+            if self._refusal:
+                cause = f"The server that holds it does not share it: {self._refusal} "
+            elif in_use:
+                cause = (
+                    "Another program holds it and did not answer a request to share it. If that "
+                    "is a surge-xt-mcp older than 0.2.1, update and restart it: current servers "
+                    "share the port. "
+                )
+            elif isinstance(exc, PermissionError):
+                cause = (
+                    "The system does not let this process use that port. On Windows, Hyper-V and "
+                    "WSL reserve port ranges that can include it. Choose another pair of ports "
+                    "in Surge XT's OSC settings and set SURGE_OSC_SEND_PORT and "
+                    "SURGE_OSC_RECV_PORT to match. "
+                )
+            else:
+                cause = ""
+            self._listen_error = (
+                f"Could not bind OSC reply port {config.osc_recv_port}: {exc}. {cause}"
+                "Free the port or configure SURGE_OSC_LISTEN_HOST and SURGE_OSC_RECV_PORT. "
+                "The bind is retried on later calls."
+            )
+            self._next_bind = time.monotonic() + _REBIND_SECONDS
+            return
+        self._serve(listener)
+        self._listen_error = None
+
+    def _join(self, local_ip: str) -> bool:
+        """Ask the server that owns the reply port to copy Surge XT's replies to this one."""
+        try:
+            listener = self._listen(local_ip, 0)
+        except OSError:
+            return False
+        self._owner = (local_ip, self._config.osc_recv_port)
+        self._serve(listener)
+        if self._lease(listener, attempts=1):
+            threading.Thread(
+                target=self._renew, args=(listener,), name="surge-osc-lease", daemon=True
+            ).start()
+            return True
+        self._retire(listener)
+        self._owner = None
+        return False
+
+    def _lease(self, listener: _ReplyServer, attempts: int) -> bool:
+        """Request or renew this server's place on the owner's list. False without a yes."""
+        owner = self._owner
+        if owner is None:
+            return False
+        request = build_msg(_RELAY, (self._peer, self._config.osc_send_port)).dgram
+        for _ in range(attempts):
+            self._answered.clear()
+            try:
+                listener.socket.sendto(request, owner)
+            except OSError:
+                return False
+            if self._answered.wait(_RELAY_ANSWER_SECONDS):
+                return self._refusal is None and not self._owner_left
+        return False
+
+    def _renew(self, listener: _ReplyServer) -> None:
+        """Guest side: stay on the owner's list, and bind the port when the owner is gone."""
+        while self._server is listener:
+            self._wake.wait(_RELAY_RENEW_SECONDS)
+            self._wake.clear()
+            if self._server is not listener:
+                return
+            if not self._owner_left and self._lease(listener, _RELAY_RENEW_ATTEMPTS):
+                self._guest_state(listener, None)
+            elif self._take_over(listener):
+                return
+
+    def _guest_state(self, listener: _ReplyServer, error: str | None) -> None:
+        """Record whether this guest hears an owner, unless it was closed or replaced since."""
+        with self._bind_lock:
+            if self._server is listener and not self._closed:
+                self._listen_error = error
+
+    def _take_over(self, listener: _ReplyServer) -> bool:
+        """Bind the reply port its owner left. True once this server owns it, or is closed.
+
+        While another process holds the port, this server keeps its own socket and asks again.
+        The holder may be another guest that bound the port first, or the owner answering late.
+        """
+        config = self._config
+        deadline = time.monotonic() + _RELAY_TAKEOVER_SECONDS
+        owns = False
+        while True:
+            with self._bind_lock:
+                if self._server is not listener or self._closed:
+                    return True
+                try:
+                    replacement = self._listen(config.osc_listen_host, config.osc_recv_port)
+                except OSError:
+                    self._owner_left = False
+                else:
+                    self._retire(listener)
+                    self._owner = None
+                    self._owner_left = False
+                    self._serve(replacement)
+                    self._listen_error = None
+                    owns = True
+            if owns:
+                break
+            if self._lease(listener, attempts=1):
+                self._guest_state(listener, None)
+                break
+            if time.monotonic() >= deadline:
+                reason = (
+                    f"the server there does not share it: {self._refusal}"
+                    if self._refusal
+                    else "whatever holds the port now does not answer."
+                )
+                self._guest_state(
+                    listener,
+                    f"The server that owned OSC reply port {config.osc_recv_port} is gone or "
+                    f"silent, and {reason} Readback returns when a server answers there or "
+                    "the port is free.",
+                )
+                break
+            # A closing owner says goodbye a moment before its socket is released.
+            time.sleep(0.05)
+        with self._condition:
+            self._condition.notify_all()
+        return owns
 
     def _recover_listener(self) -> None:
         """Retry a failed bind so readback returns once the other process frees the port."""
@@ -201,9 +436,118 @@ class SurgeOscClient:
     def listen_error(self) -> str | None:
         return self._listen_error
 
-    def _on_message(self, peer: tuple[str, int], address: str, *args: object) -> None:
-        if peer[0] != self._peer:
+    @property
+    def reply_mode(self) -> str:
+        """direct: this server owns the reply port. shared: its owner passes the replies on."""
+        if self._server is None or self._listen_error:
+            return "unavailable"
+        return "direct" if self._owner is None else "shared"
+
+    @property
+    def reply_guests(self) -> int:
+        """How many other servers currently receive copies of the replies from this one."""
+        now = time.monotonic()
+        with self._guests_lock:
+            return sum(expires > now for expires in self._guests.values())
+
+    def _is_local(self, host: str) -> bool:
+        try:
+            return host == self._local_ip or ipaddress.ip_address(host).is_loopback
+        except ValueError:
+            return False
+
+    def _copy_to_guests(
+        self, data: bytes, listener: socket.socket, source: tuple[str, int]
+    ) -> None:
+        """Owner side: pass a datagram from Surge XT on to the servers that share this port."""
+        if not self._guests or source[0] != self._peer or data.startswith(_RELAY_PREFIX):
             return
+        now = time.monotonic()
+        with self._guests_lock:
+            for guest in [guest for guest, expires in self._guests.items() if expires <= now]:
+                del self._guests[guest]
+            guests = list(self._guests)
+        for guest in guests:
+            # A send can fail for a guest that has gone. Only its lease running out drops it.
+            with contextlib.suppress(OSError):
+                listener.sendto(data, guest)
+
+    def _guest_said(
+        self, source: tuple[str, int], address: str, args: tuple[object, ...]
+    ) -> tuple[object, ...] | None:
+        """Owner side: list, renew or drop a server that wants copies. Returns the answer."""
+        if not self._is_local(source[0]):
+            return None
+        now = time.monotonic()
+        with self._guests_lock:
+            if address == _RELAY_BYE:
+                self._guests.pop(source, None)
+                return None
+            if address != _RELAY:
+                return None
+            if args != (self._peer, self._config.osc_send_port):
+                return (
+                    _RELAY_REFUSED,
+                    f"it controls the Surge XT at {self._peer}:{self._config.osc_send_port}.",
+                )
+            for guest in [guest for guest, expires in self._guests.items() if expires <= now]:
+                del self._guests[guest]
+            if source not in self._guests and len(self._guests) >= _RELAY_GUESTS:
+                return (_RELAY_REFUSED, f"{_RELAY_GUESTS} servers already share it.")
+            self._guests[source] = now + _RELAY_LEASE_SECONDS
+        return (_RELAY_OK, _RELAY_LEASE_SECONDS)
+
+    def _owner_said(self, address: str, args: tuple[object, ...]) -> None:
+        """Guest side: the owner answered a request, or is closing."""
+        if address == _RELAY_BYE:
+            self._owner_left = True
+            self._wake.set()
+        elif address == _RELAY_OK:
+            self._refusal = None
+        elif address == _RELAY_REFUSED:
+            self._refusal = str(args[0]) if args else "no reason given."
+        else:
+            return
+        self._answered.set()
+
+    def _on_message(
+        self, peer: tuple[str, int], address: str, *args: object
+    ) -> tuple[object, ...] | None:
+        """Route one decoded message. A returned tuple is sent back to the sender."""
+        source = (peer[0], peer[1])
+        owner = self._owner
+        if owner is not None:
+            # A guest hears Surge XT only through the owner, which has checked the sender.
+            if source == owner:
+                if address.startswith(_RELAY):
+                    self._owner_said(address, args)
+                else:
+                    self._on_synth_message(address, args)
+        elif address.startswith(_RELAY):
+            return self._guest_said(source, address, args)
+        elif peer[0] == self._peer:
+            self._on_synth_message(address, args)
+        return None
+
+    def _is_news(self, address: str, args: tuple[object, ...]) -> bool:
+        """False when a state message repeats what this listener last saw at that address.
+
+        Servers that share a reply port hear each other's readback, and that is not a change.
+        """
+        if address != "/patch" and not address.startswith(_STATE_PREFIXES):
+            return True
+        values = _comparable(address, args)
+        return self._remember(address, values) != values
+
+    def _remember(self, address: str, values: tuple[object, ...]) -> tuple[object, ...] | None:
+        """Store the latest values seen at an address and return the ones they replace."""
+        previous = self._observed.pop(address, None)
+        self._observed[address] = values
+        if len(self._observed) > _OBSERVED_LIMIT:
+            self._observed.popitem(last=False)
+        return previous
+
+    def _on_synth_message(self, address: str, args: tuple[object, ...]) -> None:
         with self._condition:
             if address == "/patch/load" and args and isinstance(args[0], str) and args[0]:
                 self._patch_revision += 1
@@ -211,13 +555,22 @@ class SurgeOscClient:
                 self._condition.notify_all()
             active = self._active
             if active is None or not _matches(active.address, address):
-                if address in ("/patch", "/patch/load", "/error") or address.startswith(
-                    ("/param/", "/mod/", "/wavetable/", "/tuning/")
-                ):
+                reportable = address in ("/patch", "/patch/load", "/error") or address.startswith(
+                    ("/mod/", *_STATE_PREFIXES)
+                )
+                if reportable and self._is_news(address, args):
                     self._sequence += 1
                     self._events.append((self._sequence, OscReply(address, args), "push"))
                     self._condition.notify_all()
                 return
+            if active.address == "/all_params" and address.startswith("/param/"):
+                # A full dump reads every control it lists, so a changed value is reported the
+                # way a single read reports it.
+                values = _comparable(address, args)
+                previous = self._remember(address, values)
+                if previous is not None and previous != values:
+                    self._sequence += 1
+                    self._events.append((self._sequence, OscReply(address, values), "readback"))
             if active.address == "/patch":
                 if address == "/error" and args == (LEGACY_PATCH_ERROR,):
                     self._legacy_protocol = True
@@ -294,10 +647,7 @@ class SurgeOscClient:
         values = result.values()
         if not values:
             return
-        previous = self._observed.pop(result.address, None)
-        self._observed[result.address] = values
-        if len(self._observed) > _EVENT_HISTORY:
-            self._observed.popitem(last=False)
+        previous = self._remember(result.address, values)
         if previous is not None and previous != values:
             self._sequence += 1
             self._events.append((self._sequence, OscReply(result.address, values), "readback"))
@@ -391,10 +741,22 @@ class SurgeOscClient:
     def close(self) -> None:
         with self._query_lock, self._bind_lock:
             self._closed = True
-            if self._server is not None:
-                self._server.shutdown()
-                self._server.server_close()
+            listener = self._server
+            if listener is not None:
+                listener.shutdown()
+                # An owner tells its guests, so that one of them binds the port at once. A guest
+                # gives its place on the owner's list back.
+                farewell = build_msg(_RELAY_BYE).dgram
+                with self._guests_lock:
+                    others = [self._owner] if self._owner else list(self._guests)
+                for other in others:
+                    with contextlib.suppress(OSError):
+                        listener.socket.sendto(farewell, other)
+                listener.server_close()
                 self._server = None
+            with self._guests_lock:
+                self._guests.clear()
+            self._wake.set()
             self._sender.close()
             with self._condition:
                 self._listen_error = "OSC client closed."
@@ -441,6 +803,9 @@ class SurgeOscClient:
                             break
                         self._condition.wait(remaining)
                     self._record_snapshot(result)
+                    if not result.replies and self._owner is not None:
+                        # Silence may mean the owner is gone. Have the lease checked now.
+                        self._wake.set()
                 finally:
                     self._active = None
         finally:

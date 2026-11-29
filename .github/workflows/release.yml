@@ -103,9 +103,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir dist
-          (cd dist && sha256sum --check SHA256SUMS.txt)
-          rm dist/SHA256SUMS.txt
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir release
+          cd release
+          sha256sum --check --strict SHA256SUMS.txt
+          # Publish only the packages the release job built and listed. Any other file
+          # attached to the release stays behind.
+          mkdir ../dist
+          awk '{ sub(/^[*]/, "", $2); print $2 }' SHA256SUMS.txt | while read -r name; do
+            case "$name" in
+              surge_xt_mcp-*.whl | surge_xt_mcp-*.tar.gz) mv -- "$name" ../dist/ ;;
+              *) echo "Unexpected entry in SHA256SUMS.txt: $name" >&2; exit 1 ;;
+            esac
+          done
+          ls -l ../dist
       - name: Publish the same files to PyPI
         # Files PyPI already has are skipped, so a rerun after a partial upload completes it.
         run: uv publish --trusted-publishing always --check-url https://pypi.org/simple/ dist/*

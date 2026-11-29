@@ -99,8 +99,9 @@ def test_xdg_user_library_follows_synth_paths(tmp_path: Path, monkeypatch) -> No
     )
 
 
-def _fxp(meta: str) -> bytes:
-    xml = f'<?xml version="1.0"?><patch revision="22">{meta}<parameters /></patch>'.encode()
+def _fxp(meta: str, encoding: str = "utf8") -> bytes:
+    document = f'<?xml version="1.0" encoding="UTF-8"?><patch revision="22">{meta}'
+    xml = (document + "<parameters /></patch>").encode(encoding)
     header = bytearray(60)
     header[:4], header[8:12], header[16:20] = b"CcnK", b"FPCh", b"cjs3"
     return bytes(header) + b"sub3" + len(xml).to_bytes(4, "little") + bytes(24) + xml
@@ -132,5 +133,13 @@ def test_pack_search_and_offline_patch_details(tmp_path: Path, monkeypatch) -> N
     (leads / "Cut.fxp").write_bytes(whole[: whole.index(b"<parameters")])
     cut = server.patch_info(path=str(leads / "Cut.fxp"))
     assert not cut["ok"] and "Incomplete" in cut["error"]
+    # Older patches carry Latin-1 bytes in XML declared as UTF-8. Surge XT loads them.
+    (leads / "Micro.fxp").write_bytes(_fxp('<meta name="µcomputer" author="Ada" />', "latin-1"))
+    assert server.patch_info(path=str(leads / "Micro.fxp"))["name"] == "µcomputer"
+    # A document type could only be there to expand entities. Surge XT never writes one.
+    bomb = '<!DOCTYPE p [<!ENTITY a "aaaaaaaaaa">]><meta name="&a;&a;&a;" />'
+    (leads / "Bomb.fxp").write_bytes(_fxp(bomb))
+    refused = server.patch_info(path=str(leads / "Bomb.fxp"))
+    assert not refused["ok"] and "Unrecognized" in refused["error"]
     assert not server.patch_info(path=str(tmp_path / "Missing.fxp"))["ok"]
     assert not server.patch_info(name="zzz-no-match")["ok"]
