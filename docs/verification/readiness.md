@@ -61,3 +61,5 @@ The failed assertion was a guest's first read after the owner closed. When an ow
 CodeQL on main reported two notes the pull request scans had not shown, because they concern unchanged code: a module-level section list read only from another module, and a repeated import in a test. Both are fixed at the source, and the section list gains a test.
 
 Acceptance stays AC-SHARE with one more drill, which removes the wait. The version becomes 0.2.2 because 0.2.1 is already published.
+
+The first CI run of that change failed the same assertion on Linux and macOS. A read can leave before the goodbye arrives, so the guest cannot know the port is changing hands, and the answer goes to a port nobody holds yet. The requirement grows: a read that had no answer when the port changed hands is sent again within its timeout. One-core Linux runs reproduce the failure, and they are the check.

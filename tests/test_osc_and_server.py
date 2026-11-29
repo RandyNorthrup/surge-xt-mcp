@@ -355,6 +355,28 @@ def test_read_during_a_handover_waits_for_it() -> None:
         fake.stop()
 
 
+def test_read_answered_into_a_handover_is_sent_again() -> None:
+    """The goodbye can arrive after a read went out. Its answer is lost, so the read asks again."""
+    fake = FakeSurge()
+    fake.start()
+    owner, guest = _shared(fake, 2)
+    try:
+        assert guest.ping().ok
+        owner._guests.clear()  # answers stop reaching the guest, which does not know it yet
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+            read = pool.submit(guest.query, "/patch", 2.0)
+            time.sleep(0.2)
+            # The goodbye arrives. The guest finds the port held and joins whoever holds it.
+            guest._owner_said("/surge-xt-mcp/relay/bye", ())
+            answer = read.result(timeout=3)
+        assert answer.first_string() == "Factory/Test Patch", answer.replies
+        assert guest.reply_mode == "shared" and owner.reply_guests == 1
+    finally:
+        guest.close()
+        owner.close()
+        fake.stop()
+
+
 def test_guest_binds_the_port_when_the_owner_dies(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(osc_client, "_RELAY_RENEW_SECONDS", 0.1)
     fake = FakeSurge()

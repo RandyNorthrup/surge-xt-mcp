@@ -10,7 +10,7 @@ All notable changes to this project are documented here. Format follows
 
 ### Fixed
 
-- When the server that owned the reply port closed, another server could report `shared` and send a read before the new owner had listed it, and the answer was lost. A read made while the port changes hands now waits for the handover, and `reply_port_mode` is `unavailable` until it completes.
+- When the server that owned the reply port closed, another server could report `shared` and send a read before the new owner had listed it, and the answer was lost. A read made while the port changes hands now waits for the handover, a read sent just before it is sent again, and `reply_port_mode` is `unavailable` until the handover completes.
 - `list_parameters` reads its section list from the catalog through a function, and a test checks that every listed section filters. CodeQL had flagged the module-level list as unused.
 
 ## [0.2.1] - 2026-11-29

@@ -252,6 +252,8 @@ class SurgeOscClient:
         # Set while replies reach this server: it owns the port, or its owner has confirmed
         # the request. Clear while the port changes hands, when a reply would be lost.
         self._ready = threading.Event()
+        # Counts handovers, so a read can tell that its answer may have gone to a closed port.
+        self._handovers = 0
         self._dispatcher = Dispatcher(strict_timing=False)
         self._dispatcher.set_default_handler(self._on_message, needs_reply_address=True)
         self._bind()
@@ -396,6 +398,9 @@ class SurgeOscClient:
         """
         config = self._config
         self._ready.clear()
+        with self._condition:
+            self._handovers += 1
+            self._condition.notify_all()
         deadline = time.monotonic() + _RELAY_TAKEOVER_SECONDS
         owns = False
         while True:
@@ -516,6 +521,9 @@ class SurgeOscClient:
             self._ready.clear()
             self._owner_left = True
             self._wake.set()
+            with self._condition:
+                self._handovers += 1
+                self._condition.notify_all()
         elif address == _RELAY_OK:
             self._refusal = None
         elif address == _RELAY_REFUSED:
@@ -782,39 +790,49 @@ class SurgeOscClient:
             return result
         try:
             self._recover_listener()
-            if not self.listen_error and not self._ready.wait(deadline - time.monotonic()):
-                result.replies.append(
-                    OscReply(
-                        "/error",
-                        ("The OSC reply port is changing hands between servers. Try again.",),
-                    )
-                )
-                return result
-            with self._condition:
-                if time.monotonic() >= deadline:
+            # A read sent just before a handover can be answered to a port nobody holds. If the
+            # port changed hands while this read had no answer, it is sent again.
+            while True:
+                if not self.listen_error and not self._ready.wait(deadline - time.monotonic()):
                     result.replies.append(
-                        OscReply("/error", ("OSC query deadline expired before send.",))
+                        OscReply(
+                            "/error",
+                            ("The OSC reply port is changing hands between servers. Try again.",),
+                        )
                     )
                     return result
-                if self.listen_error:
-                    result.replies.append(OscReply("/error", (self.listen_error,)))
-                    return result
-                self._active = result
-                try:
-                    self.send(f"/q{target}", *args)
-                    while True:
-                        end = (
-                            min(deadline, self._last_reply + quiet) if result.replies else deadline
+                with self._condition:
+                    if time.monotonic() >= deadline:
+                        result.replies.append(
+                            OscReply("/error", ("OSC query deadline expired before send.",))
                         )
-                        remaining = end - time.monotonic()
-                        if remaining <= 0 or len(result.replies) > _BULK_LIMIT:
-                            break
-                        self._condition.wait(remaining)
-                    if not result.replies and self._owner is not None:
-                        # Silence may mean the owner is gone. Have the lease checked now.
-                        self._wake.set()
-                finally:
-                    self._active = None
+                        return result
+                    if self.listen_error:
+                        result.replies.append(OscReply("/error", (self.listen_error,)))
+                        return result
+                    handovers = self._handovers
+                    self._active = result
+                    try:
+                        self.send(f"/q{target}", *args)
+                        while True:
+                            if not result.replies and self._handovers != handovers:
+                                break
+                            end = (
+                                min(deadline, self._last_reply + quiet)
+                                if result.replies
+                                else deadline
+                            )
+                            remaining = end - time.monotonic()
+                            if remaining <= 0 or len(result.replies) > _BULK_LIMIT:
+                                break
+                            self._condition.wait(remaining)
+                        if not result.replies and self._owner is not None:
+                            # Silence may mean the owner is gone. Have the lease checked now.
+                            self._wake.set()
+                    finally:
+                        self._active = None
+                    if result.replies or self._handovers == handovers:
+                        break
         finally:
             self._query_lock.release()
         return result
