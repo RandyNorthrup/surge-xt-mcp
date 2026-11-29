@@ -127,5 +127,10 @@ def test_pack_search_and_offline_patch_details(tmp_path: Path, monkeypatch) -> N
     assert server.patch_info(path=str(leads / "Comet"))["name"] == "Comet"
     unreadable = server.patch_info(path=str(tmp_path / "Loose.fxp"))
     assert not unreadable["ok"] and "describe_patch" in unreadable["error"]
+    # A file cut off after its <meta> element is not reported as a readable patch.
+    whole = (leads / "Comet.fxp").read_bytes()
+    (leads / "Cut.fxp").write_bytes(whole[: whole.index(b"<parameters")])
+    cut = server.patch_info(path=str(leads / "Cut.fxp"))
+    assert not cut["ok"] and "Incomplete" in cut["error"]
     assert not server.patch_info(path=str(tmp_path / "Missing.fxp"))["ok"]
     assert not server.patch_info(name="zzz-no-match")["ok"]

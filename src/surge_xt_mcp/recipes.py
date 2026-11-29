@@ -38,6 +38,7 @@ _MAX_CUTOFF_HZ = 16000.0
 OSC_CLASSIC, OSC_SINE, OSC_FM2 = 0, 1, 6
 FILTER_LP12, FILTER_LP24 = 1, 2
 PLAY_POLY, PLAY_MONO, PLAY_MONO_FINGERED = 0, 1, 3
+LFO_SINE = 0
 FX_DELAY, FX_DISTORTION, FX_CHORUS, FX_REVERB2 = 1, 5, 9, 11
 START_PATCH = "Init Saw"
 
@@ -500,6 +501,12 @@ def _steps(voice: _Voice, scene: str) -> list[RecipeStep]:
     def add(address: str, value: float, reason: str) -> None:
         steps.append(RecipeStep(address, value, reason.strip()))
 
+    add(
+        "/param/global/active_scene",
+        float(scene == "b"),
+        f"Scene {scene.upper()} is the one this recipe shapes. In Single mode only the "
+        "active scene sounds.",
+    )
     for number in (1, 2, 3):
         mixer = f"{p}/mixer/osc{number}"
         if number > len(voice.oscillators):
@@ -590,6 +597,8 @@ def _steps(voice: _Voice, scene: str) -> list[RecipeStep]:
         add(f"{p}/portamento", 0.0, "No glide.")
     add(f"{p}/amp/width", bipolar(1.0), "Full stereo width.")
     if voice.lfo_hz is not None:
+        add(f"{p}/vlfo/1/type", float(LFO_SINE), "A sine LFO moves the target smoothly.")
+        add(f"{p}/vlfo/1/amplitude", 1.0, "Full LFO amplitude, so the route depth sets the amount.")
         add(
             f"{p}/vlfo/1/rate",
             lfo_rate_from_hz(voice.lfo_hz),
@@ -599,8 +608,10 @@ def _steps(voice: _Voice, scene: str) -> list[RecipeStep]:
     # Insert effects sit in signal order. Each type goes before the control that depends on it.
     fx = f"/param/fx/{scene}"
     for slot, effect in sorted(voice.effects.items()):
+        active = (f"{fx}/{slot}/deactivate", 0.0, f"Effect slot {slot} is switched on.")
         if effect == "distortion":
             add(f"{fx}/{slot}/type", float(FX_DISTORTION), "Distortion adds grit before the space.")
+            add(*active)
             add(f"{fx}/{slot}/param5", _normalize(12.0, _DISTORTION_DRIVE_DB), "Drive +12 dB.")
             # Both of the effect's high cuts start at 440 Hz, which buries the grit.
             open_cut = cutoff_from_hz(_DISTORTION_HIGH_CUT_HZ)
@@ -608,12 +619,15 @@ def _steps(voice: _Voice, scene: str) -> list[RecipeStep]:
             add(f"{fx}/{slot}/param10", open_cut, "Post-drive high cut opened to 12 kHz.")
         elif effect == "chorus":
             add(f"{fx}/{slot}/type", float(FX_CHORUS), "Chorus thickens and widens.")
+            add(*active)
             add(f"{fx}/{slot}/param7", 0.5, "Chorus mix 50 %.")
         elif effect == "delay":
             add(f"{fx}/{slot}/type", float(FX_DELAY), "Delay adds echoes.")
+            add(*active)
             add(f"{fx}/{slot}/param11", 0.25, "Delay mix 25 % keeps the dry note in front.")
         else:
             add(f"{fx}/{slot}/type", float(FX_REVERB2), "Reverb 2 places the sound in a room.")
+            add(*active)
             add(f"{fx}/{slot}/param10", 0.3, "Reverb mix 30 %.")
     return steps
 

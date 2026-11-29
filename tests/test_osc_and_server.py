@@ -182,6 +182,9 @@ async def test_mcp_tool_registry() -> None:
     assert by_name["load_patch"].annotations.destructiveHint is True
     read_only = {name for name, tool in by_name.items() if tool.annotations.readOnlyHint}
     assert not read_only & {"play_note", "save_patch", "apply_recipe", "stop_notes"}
+    # Some controller numbers are relative, so repeating one is not always harmless.
+    assert by_name["send_midi_cc"].annotations.idempotentHint is False
+    assert by_name["set_macro"].annotations.idempotentHint is True
     assert {"surge_status", "list_patches", "patch_info", "design_sound"} <= read_only
 
 

@@ -725,4 +725,14 @@ async def test_every_recipe_family_is_confirmed_by_the_engine() -> None:
             hertz = float(first["cutoff"].split()[0])
             assert f"Cutoff {hertz:.0f} Hz" in cutoff, (request, first["cutoff"], cutoff)
         assert len(titles) == 11
+        # A scene B recipe makes scene B the sounding scene of a Single-mode patch.
+        recipe = await call(remote, "design_sound", description="808 sub", scene="b")
+        assert (await call(remote, "load_patch", name=recipe["start_patch"]))["ok"]
+        result = await call(
+            remote, "apply_recipe", steps=recipe["steps"], modulations=recipe["modulations"]
+        )
+        assert result["ok"] and result["verified"] == len(recipe["steps"]), result
+        summary = await call(remote, "describe_patch")
+        assert summary["active_scene"] == "b" and list(summary["scenes"]) == ["b"]
+        assert summary["scenes"]["b"]["oscillators"][0]["type"] == "Sine"
         assert (await call(remote, "load_patch", name="Init Saw"))["ok"]

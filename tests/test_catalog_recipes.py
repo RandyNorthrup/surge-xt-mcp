@@ -149,13 +149,21 @@ def test_design_modifiers_move_the_sound() -> None:
     assert _value(glide, "play_mode") == recipes.PLAY_MONO_FINGERED
     assert _value(glide, "portamento") == pytest.approx(recipes.glide_from_seconds(0.12))
     scene_b = recipes.design_sound("evolving pad with reverb and delay", scene="b")
-    assert {s.address.split("/")[2] for s in scene_b.steps} == {"b", "fx"}
+    assert {s.address.split("/")[2] for s in scene_b.steps} == {"b", "fx", "global"}
+    # Scene B has to be the active scene, or a Single-mode patch keeps playing scene A.
+    assert (scene_b.steps[0].address, scene_b.steps[0].value) == ("/param/global/active_scene", 1)
+    assert _value(recipes.design_sound("pad"), "global/active_scene") == 0
     assert [s.address for s in scene_b.steps if "/fx/" in s.address] == [
         "/param/fx/b/3/type",
+        "/param/fx/b/3/deactivate",
         "/param/fx/b/3/param11",
         "/param/fx/b/4/type",
+        "/param/fx/b/4/deactivate",
         "/param/fx/b/4/param10",
     ]
+    # A route needs a known LFO shape at full amplitude, whatever the patch had before.
+    assert _value(scene_b, "vlfo/1/type") == 0 and _value(scene_b, "vlfo/1/amplitude") == 1
+    assert not any("vlfo" in s.address for s in recipes.design_sound("dry pluck").steps)
     assert [(m.source, m.target) for m in scene_b.modulations] == [
         ("vlfo_1", "/param/b/filter/1/cutoff")
     ]

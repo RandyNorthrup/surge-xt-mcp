@@ -1100,11 +1100,13 @@ def _describe_lfos(rows: _Rows, routes: list[dict[str, object]]) -> list[dict[st
 
 
 @tool("Describe the current patch", read_only=True)
+@edit
 def describe_patch(both_scenes: bool = False) -> dict[str, object]:
     """Summarize the sounding patch in one call: oscillators, mixer, filters, envelopes, active
     effects, macros and modulation routes, in Surge XT's own display units. Scene B is included
     when the scene mode uses it or both_scenes is true. Use get_parameter for one control and
-    discover_parameters for the complete parameter list."""
+    discover_parameters for the complete parameter list. Edits made through this server wait
+    until the summary is complete, so it describes one state."""
     synth = client()
     result = synth.query("/all_params")
     rows: _Rows = {str(row["address"]): row for row in catalog.live_parameters(result)}
@@ -2226,7 +2228,7 @@ def _send_channel_message(address: str, *args: float) -> dict[str, object]:
     return dict(_SENT)
 
 
-@tool("Send a MIDI controller", idempotent=True)
+@tool("Send a MIDI controller")
 def send_midi_cc(controller: int, value: int, channel: int = 1) -> dict[str, object]:
     """Send a MIDI controller, e.g. modulation wheel CC1 or sustain CC64. Channels are 1-16."""
     if not (1 <= channel <= 16 and 0 <= controller <= 127 and 0 <= value <= 127):

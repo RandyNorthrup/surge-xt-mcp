@@ -310,16 +310,23 @@ def user_patch_argument(target: Path) -> str:
 
 METADATA_FIELDS = ("name", "category", "author", "comment", "license")
 _METADATA_XML_BYTES = 65536
+_FXP_HEADER_BYTES = 60
+_PATCH_HEADER_BYTES = 32
 
 
 def read_metadata(patch: Path) -> dict[str, str]:
     """Read the name, category, author, comment and license embedded in an FXP file."""
     with patch.open("rb") as stream:
-        stream.seek(60)  # VST FXP chunk header
-        header = stream.read(32)  # Surge patch_header (tag, XML length, six wavetable sizes)
-        if header[:4] != b"sub3" or len(header) != 32:
+        stream.seek(_FXP_HEADER_BYTES)  # VST FXP chunk header
+        header = stream.read(_PATCH_HEADER_BYTES)  # tag, XML length, six wavetable sizes
+        if header[:4] != b"sub3" or len(header) != _PATCH_HEADER_BYTES:
             raise ValueError("Unrecognized patch metadata.")
-        xml_prefix = stream.read(min(int.from_bytes(header[4:8], "little"), _METADATA_XML_BYTES))
+        declared = int.from_bytes(header[4:8], "little")
+        # A truncated download or an interrupted save still starts with a readable <meta>.
+        present = os.fstat(stream.fileno()).st_size - _FXP_HEADER_BYTES - _PATCH_HEADER_BYTES
+        if not 0 < declared <= present:
+            raise ValueError("Incomplete patch file.")
+        xml_prefix = stream.read(min(declared, _METADATA_XML_BYTES))
     try:
         for _, entry in ET.iterparse(io.BytesIO(xml_prefix), events=("start",)):
             if entry.tag == "meta":
