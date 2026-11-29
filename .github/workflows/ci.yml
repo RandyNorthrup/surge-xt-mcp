@@ -12,25 +12,39 @@ jobs:
   test:
     name: py${{ matrix.python }} / ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
-        python: ["3.11", "3.12", "3.13"]
+        python: ["3.11", "3.12", "3.13", "3.14"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           python-version: ${{ matrix.python }}
       - name: Install
-        run: uv sync --extra dev
+        run: uv sync --locked --extra dev
       - name: Lint
         run: uv run ruff check src tests
       - name: Format check
         run: uv run ruff format --check src tests
       - name: Typecheck
         run: uv run mypy
-      - name: Test
-        run: uv run pytest
+      - name: Build and install the distributable wheel
+        shell: bash
+        run: |
+          uv build --no-sources
+          uv pip install --no-deps --reinstall-package surge-xt-mcp dist/*.whl
+          uv run --no-sync python -I -c "from pathlib import Path; import sysconfig, surge_xt_mcp; assert Path(surge_xt_mcp.__file__).is_relative_to(sysconfig.get_path('purelib'))"
+      - name: Test installed package
+        run: uv run --no-sync pytest
+      - name: Exercise the native Surge XT instrument
+        if: matrix.os == 'macos-latest' && matrix.python == '3.12'
+        run: bash tests/native-macos.sh
       - name: Audit dependencies
-        run: uv run --with pip-audit pip-audit --skip-editable || true
+        run: |
+          uv export --locked --no-dev --no-emit-project --format requirements-txt -o audit-requirements.txt
+          uvx pip-audit --no-deps --disable-pip -r audit-requirements.txt

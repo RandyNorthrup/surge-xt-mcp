@@ -14,7 +14,9 @@ from dataclasses import dataclass
 DEFAULT_OSC_HOST = "127.0.0.1"
 DEFAULT_OSC_SEND_PORT = 53280
 DEFAULT_OSC_RECV_PORT = 53281
+MAX_OSC_TIMEOUT = 30.0
 DEFAULT_OSC_TIMEOUT = 2.0
+DEFAULT_PATCH_TIMEOUT = 15.0
 DEFAULT_HTTP_HOST = "127.0.0.1"
 DEFAULT_HTTP_PORT = 8000
 
@@ -40,7 +42,7 @@ def _env_float(name: str, default: float) -> float:
         value = float(raw)
     except ValueError:
         return default
-    return value if value > 0 else default
+    return value if 0 < value <= MAX_OSC_TIMEOUT else default
 
 
 @dataclass(frozen=True)
@@ -55,6 +57,10 @@ class ServerConfig:
     http_host: str = DEFAULT_HTTP_HOST
     http_port: int = DEFAULT_HTTP_PORT
 
+    osc_listen_host: str = DEFAULT_OSC_HOST
+    http_public_host: str = ""
+    patch_timeout: float = DEFAULT_PATCH_TIMEOUT
+
     @classmethod
     def from_env(cls) -> ServerConfig:
         transport = os.environ.get("MCP_TRANSPORT", "stdio").strip().lower()
@@ -62,11 +68,14 @@ class ServerConfig:
             transport = "stdio"
         return cls(
             osc_host=os.environ.get("SURGE_OSC_HOST", DEFAULT_OSC_HOST).strip() or DEFAULT_OSC_HOST,
+            osc_listen_host=os.environ.get("SURGE_OSC_LISTEN_HOST", "").strip() or DEFAULT_OSC_HOST,
             osc_send_port=_env_port("SURGE_OSC_SEND_PORT", DEFAULT_OSC_SEND_PORT),
             osc_recv_port=_env_port("SURGE_OSC_RECV_PORT", DEFAULT_OSC_RECV_PORT),
             osc_timeout=_env_float("SURGE_OSC_TIMEOUT", DEFAULT_OSC_TIMEOUT),
+            patch_timeout=_env_float("SURGE_PATCH_TIMEOUT", DEFAULT_PATCH_TIMEOUT),
             transport=transport,
             http_host=os.environ.get("MCP_HTTP_HOST", DEFAULT_HTTP_HOST).strip()
             or DEFAULT_HTTP_HOST,
+            http_public_host=os.environ.get("MCP_HTTP_PUBLIC_HOST", "").strip(),
             http_port=_env_port("MCP_HTTP_PORT", DEFAULT_HTTP_PORT),
         )

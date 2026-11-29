@@ -6,6 +6,52 @@ All notable changes to this project are documented here. Format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-29
+
+First stable release. Tested against Surge XT 1.3.4 on Windows, Linux and macOS with Python 3.11 to 3.14.
+
+### Added
+
+- `describe_patch` summarizes the sounding patch in one call: oscillators, mixer, filters, envelopes, active effects with their named controls, macros, modulation routes and the LFOs that drive them, all in Surge XT's display units.
+- `patch_info` reads a patch file's author, comment, category and license offline.
+- Sound recipes for strings, brass, bell, organ and drone join bass, pluck, pad, keys and lead. New modifiers cover glide, mono and poly voicing, wobble, vibrato, noise, short and long shapes, and distortion, chorus, delay and reverb effects.
+- Recipes carry modulation routes. `apply_recipe` accepts them with the steps and confirms each route.
+- `design_sound` names the factory template to start from (`start_patch`).
+- Every tool has a title and read-only, destructive and idempotent hints, so MCP clients can label tools and skip confirmation for read-only ones.
+- The MCP handshake reports this server's version and repository. `surge_status` and `surge_doctor` include `server_version`.
+- `surge-xt-mcp --version` and `--osc-host`.
+- Prompts `find_a_patch` and `sound_check`.
+- The curated catalog grows to 66 controls and lists Surge XT's own names for filter types, filter routings, LFO shapes, FM routings and character.
+- A bounded change feed for GUI and external-controller edits with independent client cursors and long polling, plus exact-address readback monitoring for hosts that omit change broadcasts.
+- Independent held voices, all five per-note expressions, release velocity and beat-based polyphonic playback. Cancellation and patch changes release the affected voices.
+- Category navigation, native user-folder and metadata-named patch saves, individual modulation-route queries, default tuning folder selection and reset, relative tuning loads and concert-pitch restoration.
+- Verified active-algorithm deform controls, legacy OSC text parameter decoding and patch notifications, XDG user-library discovery and a separate timeout for patch I/O.
+- Live parameter discovery, restorable parameter captures, extended switches, effect selection by name or ID and bypass, modulation inspection and verified routing, wavetable selection, Scala library browsing and tuning loads with bounded readback retries.
+- Pitch bend, MIDI CC, aftertouch and frequency audition. Clients can interrupt a melody and cut sounding tails while other tools run.
+- Python 3.14 support. A tag-driven release workflow publishes the wheel, source archive and checksums.
+
+### Changed
+
+- Recipes are written in real units. A step says "Cutoff 900 Hz" or "Attack 0.7 s" and Surge XT reads back the same value. Recipe values differ from earlier releases.
+- Recipes set what they rely on: the active scene, the oscillator algorithm, unison voices with detune, the filter type, which oscillators are muted, the LFO shape behind a route and the bypass switch of an effect slot.
+- `design_sound` matches whole words. "subtle", "deep" and "sharp" no longer select the bass, keys and pluck families.
+- `apply_recipe` validates every step before sending. A numbered control that follows an oscillator or effect type chosen earlier in the same recipe is validated once Surge XT confirms the new type.
+- `list_patches` results include the pack (the third-party author folder) and search matches it.
+- Effect names follow the labels Surge XT reports (`Rotary`, `Freq Shift`, `Ring Mod`, `Audio In`). The longer menu names still work.
+- Patch searches support pagination and portable library roots. Loading verifies the reported patch path. Saving checks a fresh complete FXP and requires explicit overwrite for an existing file.
+- Local patch stepping follows the sounding patch's category after saves or file imports. A single-patch category preserves held notes and explains how to switch categories.
+- The OSC collector is bounded and replies are correlated to the active query. Added a configurable LAN reply interface, finite timeouts and CLI diagnostics.
+- Optional native rendering runs isolated from MCP stdio and preserves existing WAVs on failure.
+- The `LICENSE` file is the plain MIT text so license detection works. The Surge XT notice moved to `NOTICE`.
+
+### Fixed
+
+- Recipe detune had no effect because unison voices stayed at one. Cutoff and resonance had no effect on Init patches, whose filter is off. Second-oscillator moves were silent while that oscillator was muted. "Wide" narrowed the stereo image, and "dark" closed the filter to 90 Hz.
+- A second MCP client starting its own server could not bind the OSC reply port and stayed broken until restart. The error now names the cause, and the server binds the port on its next call once it is free.
+- `set_effect` rejected four effect names that `list_effects` reported.
+- The MCP handshake reported the SDK version in place of the server version.
+- The 1.3.0 legacy-protocol response is reported with upgrade guidance, and OSC query deadlines include queue time.
+
 ## [0.1.0b2] - 2026-11-28
 
 ### Fixed
@@ -60,7 +106,8 @@ All notable changes to this project are documented here. Format follows
 - Professional public-repo setup: README banner/badges, social preview
   artwork, client config examples, CI matrix, issue/PR templates.
 
-[Unreleased]: https://github.com/RandyNorthrup/surge-xt-mcp/compare/v0.1.0b2...HEAD
+[Unreleased]: https://github.com/RandyNorthrup/surge-xt-mcp/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/RandyNorthrup/surge-xt-mcp/releases/tag/v0.2.0
 [0.1.0b2]: https://github.com/RandyNorthrup/surge-xt-mcp/releases/tag/v0.1.0b2
 [0.1.0b1]: https://github.com/RandyNorthrup/surge-xt-mcp/releases/tag/v0.1.0b1
 [0.1.0b0]: https://github.com/RandyNorthrup/surge-xt-mcp/releases/tag/v0.1.0b0

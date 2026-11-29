@@ -19,11 +19,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
----
-
-Surge XT itself is free and open source software released under the GNU
-General Public License v3.0 or later (GPL-3.0-or-later) by the Surge Synth
-Team. This MCP server communicates with Surge XT over the Open Sound Control
-(OSC) network protocol and does not link against or redistribute Surge XT code.
-See https://github.com/surge-synthesizer/surge for the Surge XT license.

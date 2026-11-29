@@ -1,0 +1,12 @@
+Surge XT MCP
+Copyright (c) 2026 Randy Northrup
+Licensed under the MIT License. See LICENSE.
+
+Surge XT is free and open source software released under the GNU General
+Public License v3.0 or later (GPL-3.0-or-later) by the Surge Synth Team. This
+MCP server communicates with Surge XT over the Open Sound Control (OSC)
+network protocol. It does not link against, include or redistribute Surge XT
+code, patches, wavetables or tuning files. See
+https://github.com/surge-synthesizer/surge for the Surge XT license.
+
+This project is not affiliated with or endorsed by the Surge Synth Team.

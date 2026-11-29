@@ -4,14 +4,16 @@ build-backend = "hatchling.build"
 
 [project]
 name = "surge-xt-mcp"
-version = "0.1.0b2"
-description = "Professional MCP server for Surge XT — AI sound design, live OSC control, patch management, and offline rendering"
+version = "0.2.0"
+description = "MCP server for Surge XT sound design, live OSC control, patch management, and offline rendering"
 readme = "README.md"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.11"
 authors = [{ name = "Randy Northrup" }]
 keywords = [
   "mcp",
+  "mcp-server",
   "model-context-protocol",
   "surge-xt",
   "synthesizer",
@@ -24,19 +26,19 @@ classifiers = [
   "Development Status :: 4 - Beta",
   "Intended Audience :: Developers",
   "Intended Audience :: End Users/Desktop",
-  "License :: OSI Approved :: MIT License",
   "Operating System :: OS Independent",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
   "Topic :: Multimedia :: Sound/Audio",
   "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
 dependencies = [
-  "mcp>=1.12.0,<2.0.0",
+  "mcp>=1.30.0,<2.0.0",
   "pydantic>=2.9.0",
-  "python-osc>=1.9.0",
+  "python-osc>=1.10.3",
 ]
 
 [project.optional-dependencies]
@@ -53,6 +55,8 @@ Homepage = "https://github.com/RandyNorthrup/surge-xt-mcp"
 Repository = "https://github.com/RandyNorthrup/surge-xt-mcp"
 Issues = "https://github.com/RandyNorthrup/surge-xt-mcp/issues"
 Documentation = "https://github.com/RandyNorthrup/surge-xt-mcp#readme"
+Changelog = "https://github.com/RandyNorthrup/surge-xt-mcp/blob/main/CHANGELOG.md"
+Releases = "https://github.com/RandyNorthrup/surge-xt-mcp/releases"
 
 [project.scripts]
 surge-xt-mcp = "surge_xt_mcp.server:main"

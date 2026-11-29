@@ -1,0 +1,8 @@
+! Linear MIDI keyboard mapping, middle C = MIDI 60, A4 = 440 Hz
+0
+0
+127
+60
+69
+440.0
+0

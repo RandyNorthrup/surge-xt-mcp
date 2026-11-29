@@ -2,7 +2,11 @@
   "mcpServers": {
     "surge-xt": {
       "command": "uvx",
-      "args": ["--from", "git+https://github.com/RandyNorthrup/surge-xt-mcp", "surge-xt-mcp"]
+      "args": [
+        "--from",
+        "https://github.com/RandyNorthrup/surge-xt-mcp/releases/download/v0.2.0/surge_xt_mcp-0.2.0-py3-none-any.whl",
+        "surge-xt-mcp"
+      ]
     }
   }
 }

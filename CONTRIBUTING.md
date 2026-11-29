@@ -1,0 +1,53 @@
+# Contributing
+
+Thanks for helping make Surge XT easier to drive from an AI assistant. Bug reports, new recipe ideas and pull requests are all welcome.
+
+## Set up
+
+You need [uv](https://docs.astral.sh/uv/) and Python 3.11 or newer.
+
+```console
+git clone https://github.com/RandyNorthrup/surge-xt-mcp
+cd surge-xt-mcp
+uv sync --locked --extra dev
+```
+
+## Check your change
+
+Run the same gates CI runs.
+
+```console
+uv run pytest
+uv run ruff check src tests
+uv run ruff format --check src tests
+uv run mypy
+```
+
+The default suite needs no synth. It uses real UDP sockets and real MCP clients over stdio and Streamable HTTP.
+
+## Test against a real synth
+
+Some tests change patches, tuning and performance state, so they only run when you point them at a **disposable** Surge XT instance. Start a second Surge XT (or `surge-xt-cli`) on its own OSC ports, then:
+
+```console
+SURGE_TEST_DISPOSABLE=1 SURGE_OSC_SEND_PORT=48210 SURGE_OSC_RECV_PORT=48211 uv run pytest tests/test_mcp_workflows.py
+```
+
+Add `SURGE_TEST_SURFACE=1` for the full parameter sweep and every recipe family. Add `SURGE_TEST_RENDER=1` to require a native surgepy render. [Verification notes](docs/verification/release-0.2.0.md) describe what each switch covers.
+
+## Ground rules
+
+The project rules live in [`AGENTS.md`](AGENTS.md). The short version:
+
+- The server talks to Surge XT only through its documented OSC interface. Check an address against a live synth or the [OSC reference](docs/OSC.md) before you use it.
+- A tool reports what Surge XT confirmed. If something can only be sent, the result says so.
+- Every behavior change comes with a test that can fail, including one case that should be rejected.
+- Update `CHANGELOG.md` for anything a user would notice.
+
+## Recipes
+
+Recipes live in [`src/surge_xt_mcp/recipes.py`](src/surge_xt_mcp/recipes.py). Write values in real units (Hz, seconds, cents, dB) and convert them with the helpers at the top of the file. Set everything the sound relies on, such as the filter type and unison voices, and give each step a reason a musician would recognize.
+
+## Releases
+
+Maintainers cut a release by updating the version in `pyproject.toml`, the install URLs in `README.md` and `examples/`, and the `CHANGELOG.md` heading, then pushing a `v<version>` tag. The release workflow tests the built wheel and publishes it with checksums.
