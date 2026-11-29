@@ -51,3 +51,13 @@ Failure behavior was fixed before the code. An owner that closes says so and a g
 The second problem was in the tests. The synth process sometimes ended during a live run, and the cause had been recorded as unresolved. A stress script reproduced the exit as an access violation within tens of notes, and never without notes. The 1.3.4 source shows why: the command-line player never sets `audio_processing_active`, so the OSC thread also drains the note queue while the audio thread does. Upstream fixed this after the release. Upstream's nightly release had no files to download, and a second standalone instance would share its settings file with the owner's running synth. The fixture is therefore built from the 1.3.4 commit with that one upstream commit applied, both named by hash, by a script that the CI job and a contributor run alike.
 
 Acceptance for both is one criterion, AC-SHARE, checked on a controlled UDP peer, on two real server processes, and on the fixed player, with drills that remove the copying, the takeover, the local-only rule, the other-synth refusal and the repeat filter. Existing tool names and result fields are kept; `surge_status` gains two fields. Terms: the owner holds the reply port, a guest receives copies, and a request lasts six seconds unless renewed. No rule in `AGENTS.md` conflicts with the work.
+
+## 0.2.2 handover fix
+
+Reviewed on 2026-11-29 from main at 8cb0c42, after the CI run of the 0.2.1 merge commit failed once on macOS and the owner pointed at CodeQL results on main.
+
+The failed assertion was a guest's first read after the owner closed. When an owner says goodbye, one guest binds the port and the other asks the new owner for copies. Until that request is confirmed, the second guest still reported `shared` and sent reads, so an answer that reached the new owner first was not copied and was lost. Waiting longer in the test would only hide this. The requirement: a guest is ready only when it owns the port or its owner has confirmed the request, `reply_port_mode` says `unavailable` until then, and a read waits for readiness within its own timeout and otherwise returns a reason.
+
+CodeQL on main reported two notes the pull request scans had not shown, because they concern unchanged code: a module-level section list read only from another module, and a repeated import in a test. Both are fixed at the source, and the section list gains a test.
+
+Acceptance stays AC-SHARE with one more drill, which removes the wait. The version becomes 0.2.2 because 0.2.1 is already published.

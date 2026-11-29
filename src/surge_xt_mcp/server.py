@@ -601,7 +601,7 @@ def list_parameters(section: str = "", search: str = "") -> dict[str, object]:
     found = catalog.search_catalog(query=search, section=section)
     return {
         "count": len(found),
-        "sections": list(catalog.SECTIONS),
+        "sections": list(catalog.sections()),
         "parameters": [
             {
                 "key": s.key,

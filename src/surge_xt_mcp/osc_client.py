@@ -249,6 +249,9 @@ class SurgeOscClient:
         self._answered = threading.Event()
         self._refusal: str | None = None
         self._wake = threading.Event()
+        # Set while replies reach this server: it owns the port, or its owner has confirmed
+        # the request. Clear while the port changes hands, when a reply would be lost.
+        self._ready = threading.Event()
         self._dispatcher = Dispatcher(strict_timing=False)
         self._dispatcher.set_default_handler(self._on_message, needs_reply_address=True)
         self._bind()
@@ -282,6 +285,7 @@ class SurgeOscClient:
 
     def _bind(self) -> None:
         config = self._config
+        self._ready.clear()
         self._owner = None
         self._owner_left = False
         self._refusal = None
@@ -328,6 +332,7 @@ class SurgeOscClient:
             return
         self._serve(listener)
         self._listen_error = None
+        self._ready.set()
 
     def _join(self, local_ip: str) -> bool:
         """Ask the server that owns the reply port to copy Surge XT's replies to this one."""
@@ -338,6 +343,7 @@ class SurgeOscClient:
         self._owner = (local_ip, self._config.osc_recv_port)
         self._serve(listener)
         if self._lease(listener, attempts=1):
+            self._ready.set()
             threading.Thread(
                 target=self._renew, args=(listener,), name="surge-osc-lease", daemon=True
             ).start()
@@ -379,6 +385,8 @@ class SurgeOscClient:
         with self._bind_lock:
             if self._server is listener and not self._closed:
                 self._listen_error = error
+                if error is None:
+                    self._ready.set()
 
     def _take_over(self, listener: _ReplyServer) -> bool:
         """Bind the reply port its owner left. True once this server owns it, or is closed.
@@ -387,6 +395,7 @@ class SurgeOscClient:
         The holder may be another guest that bound the port first, or the owner answering late.
         """
         config = self._config
+        self._ready.clear()
         deadline = time.monotonic() + _RELAY_TAKEOVER_SECONDS
         owns = False
         while True:
@@ -403,6 +412,7 @@ class SurgeOscClient:
                     self._owner_left = False
                     self._serve(replacement)
                     self._listen_error = None
+                    self._ready.set()
                     owns = True
             if owns:
                 break
@@ -441,7 +451,7 @@ class SurgeOscClient:
     @property
     def reply_mode(self) -> str:
         """direct: this server owns the reply port. shared: its owner passes the replies on."""
-        if self._server is None or self._listen_error:
+        if self._server is None or self._listen_error or not self._ready.is_set():
             return "unavailable"
         return "direct" if self._owner is None else "shared"
 
@@ -502,6 +512,8 @@ class SurgeOscClient:
     def _owner_said(self, address: str, args: tuple[object, ...]) -> None:
         """Guest side: the owner answered a request, or is closing."""
         if address == _RELAY_BYE:
+            # Replies stop now. Reads wait until this server owns the port or has a new owner.
+            self._ready.clear()
             self._owner_left = True
             self._wake.set()
         elif address == _RELAY_OK:
@@ -744,6 +756,7 @@ class SurgeOscClient:
             with self._guests_lock:
                 self._guests.clear()
             self._wake.set()
+            self._ready.set()
             self._sender.close()
             with self._condition:
                 self._listen_error = "OSC client closed."
@@ -769,6 +782,14 @@ class SurgeOscClient:
             return result
         try:
             self._recover_listener()
+            if not self.listen_error and not self._ready.wait(deadline - time.monotonic()):
+                result.replies.append(
+                    OscReply(
+                        "/error",
+                        ("The OSC reply port is changing hands between servers. Try again.",),
+                    )
+                )
+                return result
             with self._condition:
                 if time.monotonic() >= deadline:
                     result.replies.append(

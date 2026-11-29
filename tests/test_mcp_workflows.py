@@ -523,8 +523,6 @@ async def test_disposable_synth(tmp_path: Path) -> None:
 
 
 def test_cli_doctor_failure_is_json() -> None:
-    import json
-
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as unused:
         unused.bind(("127.0.0.1", 0))
         proc = subprocess.run(
