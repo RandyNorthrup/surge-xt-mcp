@@ -92,8 +92,10 @@ class QueryResult:
         return None
 
     def values(self) -> tuple[object, ...]:
+        """The latest answer for the address. Servers that share a reply port also hear the
+        answers to each other's queries, and an older one may arrive first."""
         if self.ok:
-            for reply in self.replies:
+            for reply in reversed(self.replies):
                 if reply.address == self.address:
                     if self.address.startswith("/param/") and (
                         legacy := legacy_parameter(reply.args)
@@ -563,9 +565,9 @@ class SurgeOscClient:
                     self._events.append((self._sequence, OscReply(address, args), "push"))
                     self._condition.notify_all()
                 return
-            if active.address == "/all_params" and address.startswith("/param/"):
-                # A full dump reads every control it lists, so a changed value is reported the
-                # way a single read reports it.
+            if address == "/patch" or address.startswith(_STATE_PREFIXES):
+                # Each answer to this server's own query is a reading of that address, in a
+                # full dump too. A reading that differs from the last one is a change.
                 values = _comparable(address, args)
                 previous = self._remember(address, values)
                 if previous is not None and previous != values:
@@ -637,21 +639,6 @@ class SurgeOscClient:
             page = self._event_page(cursor, prefix, limit, min(remaining, 0.25), cancelled)
             if not page["ok"] or page["count"] or time.monotonic() >= deadline:
                 return page
-
-    def _record_snapshot(self, result: QueryResult) -> None:
-        if not (
-            result.address == "/patch"
-            or result.address.startswith(("/param/", "/wavetable/", "/tuning/"))
-        ):
-            return
-        values = result.values()
-        if not values:
-            return
-        previous = self._remember(result.address, values)
-        if previous is not None and previous != values:
-            self._sequence += 1
-            self._events.append((self._sequence, OscReply(result.address, values), "readback"))
-            self._condition.notify_all()
 
     def _event_page(
         self,
@@ -802,7 +789,6 @@ class SurgeOscClient:
                         if remaining <= 0 or len(result.replies) > _BULK_LIMIT:
                             break
                         self._condition.wait(remaining)
-                    self._record_snapshot(result)
                     if not result.replies and self._owner is not None:
                         # Silence may mean the owner is gone. Have the lease checked now.
                         self._wake.set()

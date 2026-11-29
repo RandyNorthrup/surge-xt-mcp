@@ -63,6 +63,11 @@ class FakeSurge:
             reply.send_message("/doc/param/only-doc", ["Value", "int", 0, 5])
         elif address == "/q/patch":
             reply.send_message("/patch", "Factory/Test Patch")
+        elif address == "/q/param/legacy":  # Surge XT 1.3.0 answers in text
+            reply.send_message("/param/legacy", "Cutoff 0.5 (normalized)")
+        elif address == "/q/param/twice":  # an older answer to another server's query, then ours
+            reply.send_message("/param/twice", [0.2, "20 %"])
+            reply.send_message("/param/twice", [0.9, "90 %"])
         elif address.startswith("/q/param/"):
             target = address[2:]
             reply.send_message("/param/unrelated", [0.99, "Wrong"])
@@ -530,14 +535,23 @@ def test_repeated_readback_is_not_reported_as_a_change(peer: FakeSurge) -> None:
     ]
     assert dumped["events"][0]["args"][0] == pytest.approx(0.2)
     # Surge XT 1.3.0 answers in text. A push and a read of one value compare as equal.
-    legacy = QueryResult("/param/a/old", [OscReply("/param/a/old", ("Cutoff 0.5 (normalized)",))])
-    with osc._condition:
-        osc._record_snapshot(legacy)
+    assert osc.query("/param/legacy").values() == (0.5, "Cutoff")
     cursor = server.poll_osc_changes()["next_cursor"]
-    osc._on_message(("127.0.0.1", 1234), "/param/a/old", "Cutoff 0.5 (normalized)")
-    osc._on_message(("127.0.0.1", 1234), "/param/a/old", "Cutoff 0.6 (normalized)")
+    osc._on_message(("127.0.0.1", 1234), "/param/legacy", "Cutoff 0.5 (normalized)")
+    osc._on_message(("127.0.0.1", 1234), "/param/legacy", "Cutoff 0.6 (normalized)")
     texts = [event["args"] for event in server.poll_osc_changes(cursor)["events"]]
     assert texts == [("Cutoff 0.6 (normalized)",)]
+
+
+def test_latest_answer_wins_when_two_arrive_for_one_read(peer: FakeSurge) -> None:
+    """Another server's read of the same control can be answered just before this one's."""
+    osc = server.client()
+    cursor = server.poll_osc_changes()["next_cursor"]
+    read = osc.query("/param/twice")
+    assert read.first_float() == pytest.approx(0.9) and read.first_string() == "90 %"
+    # Both answers were readings. The second differed from the first, which is a change.
+    events = server.poll_osc_changes(cursor, "/param/twice")["events"]
+    assert [(event["source"], event["args"][1]) for event in events] == [("readback", "90 %")]
 
 
 @pytest.fixture

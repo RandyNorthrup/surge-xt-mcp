@@ -12,16 +12,16 @@ Checked on November 29, 2026, on the tree that became 0.2.1. Publishing to PyPI 
 
 | Check | Result |
 | --- | --- |
-| Windows, Python 3.12.14, installed 0.2.1 wheel, fixed Surge XT 1.3.4 player, real surgepy | 168 passed, 1 skipped. The skipped test measures audio in an isolated JACK graph on Linux. |
+| Windows, Python 3.12.14, installed 0.2.1 wheel, fixed Surge XT 1.3.4 player, real surgepy | 169 passed, 1 skipped. The skipped test measures audio in an isolated JACK graph on Linux. |
 | Synth tests, five runs in a row on the fixed player | 5 of 5 passed, 287 to 390 seconds each. With the released player, runs had lost the synth at random. |
 | Released and fixed player under the same note traffic | The released player ended with an access violation (0xC0000005) in round 4. The fixed player answered through 2,500 rounds, about 12,500 notes with controllers and queries, over 549 seconds. |
-| Owner of the reply port killed, three guest processes querying | 25 rounds. Each time exactly one guest bound the port and the other two joined it. All three answered again within 1.5 seconds. |
+| Owner of the reply port killed, three guest processes querying | 15 rounds on the final code. Each time exactly one guest bound the port and the other two joined it. All three answered again within 1.5 seconds. |
 | Two MCP clients, each with its own server process | The second server reported `reply_port_mode` `shared`, read the patch and a parameter, and reported `direct` after the first client left. Run against a controlled UDP peer in the default suite and against the fixed player in the synth tests. |
-| Windows, Python 3.11.16, 3.12.14, 3.13.16 and 3.14.10, no synth | 164 passed and 5 opt-in synth tests skipped on each. |
-| Player build | The script built the player on macOS 26.7 with Xcode 26.6 in under four minutes on a hosted runner, and on Windows 11 with the Visual Studio 18 build tools. Both report version `1.3.HEAD.f7b97c6`, the 1.3.4 commit. |
-| macOS, CoreAudio, fixed Surge XT 1.3.4 player | The hosted job builds or restores the player, then runs the registered-tool workflow, the shared-port check, the parameter sweep and the recipe families. [Checks of the release pull request](https://github.com/RandyNorthrup/surge-xt-mcp/pull/5/checks) |
-| Static and supply chain | Ruff lint, Ruff format, strict mypy and actionlint passed. `pip-audit` found no known vulnerabilities in the locked runtime requirements. `gitleaks` found no secret in the history. |
-| Regression sensitivity | Fourteen injected defects each failed the test that guards them, and each restored file passed again. Ten of them cover this release: copying, takeover, the silent owner, the local-only rule, the other-synth refusal, the repeat filter, dump readback, the IPv4 check, the closed-port reset on Windows and the package description. [Drill transcript](release-drills.md) |
+| Windows, Python 3.11.16, 3.12.14, 3.13.16 and 3.14.10, no synth | 165 passed and 5 opt-in synth tests skipped on each. |
+| Player build | The script built the player on hosted macOS 26.7 runners with Xcode 26.6 in four to nine minutes, and on Windows 11 with the Visual Studio 18 build tools in eight minutes. Both report version `1.3.HEAD.f7b97c6`, the 1.3.4 commit. The Windows build then answered through 600 rounds of the stress script. |
+| macOS, CoreAudio, fixed Surge XT 1.3.4 player | The hosted job built the player, saved it for later runs, and passed the registered-tool workflow, the shared-port check, the parameter sweep and the recipe families: 4 passed in 7 minutes. [Checks of the release pull request](https://github.com/RandyNorthrup/surge-xt-mcp/pull/5/checks) |
+| Static and supply chain | Ruff lint, Ruff format, strict mypy and actionlint passed. `pip-audit` found no known vulnerabilities in the locked runtime requirements. `gitleaks` found no secret in the history. CodeQL ran 172 Python and 27 workflow rules from the security and quality suites on the pull request and reported nothing. |
+| Regression sensitivity | Fifteen injected defects each failed the test that guards them, and each restored file passed again. Eleven of them cover this release: copying, takeover, the silent owner, the local-only rule, the other-synth refusal, the repeat filter, dump readback, the latest answer, the IPv4 check, the closed-port reset on Windows and the package description. [Drill transcript](release-drills.md) |
 
 ## How the player fault was found
 
@@ -29,7 +29,7 @@ A stress script sent the message sequence of the synth tests to a private player
 
 ## Independent review
 
-Grok CLI read the change with read-only tools and raised ten points. Each was checked against the code or by measurement before anything was changed.
+Grok CLI read the change with read-only tools, raised ten points, and raised three more on a second reading of the reworked code. Each was checked against the code, by measurement or on the hosted runner before anything was changed.
 
 | Point | Outcome |
 | --- | --- |
@@ -42,7 +42,10 @@ Grok CLI read the change with read-only tools and raised ten points. Each was ch
 | Any program on the machine can ask for copies | Kept, and stated in the [security policy](../../SECURITY.md). OSC has no authentication, and such a program can already drive the synth. Requests from other machines are ignored. |
 | Three statements in the OSC reference went further than the code | Reworded to what the code does. |
 | `head -1` under `pipefail` could end a script that had its answer | The scripts no longer close a pipe early. |
-| The cache steps need extra token permissions | Not accepted on reading: the cache service uses the runner's own token. The hosted job's cache steps decide it. |
+| The cache steps need extra token permissions | Did not hold. The hosted job restored, built and saved the player with the read-only token. |
+| Second reading: a read could return an older answer that another server's query drew for the same control | A read now returns the latest answer for its address, and every answer counts as a reading for the change feed. |
+| Second reading: macOS `find` lacks `-quit` | Did not hold. The hosted macOS job ran the script to its last line. |
+| Second reading: the reference said every live tool fails while the owner is silent | Only reads need the reply port. The reference now says so. |
 
 ## Repeat the checks
 
