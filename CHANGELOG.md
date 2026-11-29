@@ -6,6 +6,13 @@ All notable changes to this project are documented here. Format follows
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-11-29
+
+### Fixed
+
+- When the server that owned the reply port closed, another server could report `shared` and send a read before the new owner had listed it, and the answer was lost. A read made while the port changes hands now waits for the handover, a read sent just before it is sent again, and `reply_port_mode` is `unavailable` until the handover completes.
+- `list_parameters` reads its section list from the catalog through a function, and a test checks that every listed section filters. CodeQL had flagged the module-level list as unused.
+
 ## [0.2.1] - 2026-11-29
 
 ### Added
@@ -131,7 +138,8 @@ First stable release. Tested against Surge XT 1.3.4 on Windows, Linux and macOS 
 - Professional public-repo setup: README banner/badges, social preview
   artwork, client config examples, CI matrix, issue/PR templates.
 
-[Unreleased]: https://github.com/RandyNorthrup/surge-xt-mcp/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/RandyNorthrup/surge-xt-mcp/compare/v0.2.2...HEAD
+[0.2.2]: https://github.com/RandyNorthrup/surge-xt-mcp/releases/tag/v0.2.2
 [0.2.1]: https://github.com/RandyNorthrup/surge-xt-mcp/releases/tag/v0.2.1
 [0.2.0]: https://github.com/RandyNorthrup/surge-xt-mcp/releases/tag/v0.2.0
 [0.1.0b2]: https://github.com/RandyNorthrup/surge-xt-mcp/releases/tag/v0.1.0b2

@@ -249,6 +249,11 @@ class SurgeOscClient:
         self._answered = threading.Event()
         self._refusal: str | None = None
         self._wake = threading.Event()
+        # Set while replies reach this server: it owns the port, or its owner has confirmed
+        # the request. Clear while the port changes hands, when a reply would be lost.
+        self._ready = threading.Event()
+        # Counts handovers, so a read can tell that its answer may have gone to a closed port.
+        self._handovers = 0
         self._dispatcher = Dispatcher(strict_timing=False)
         self._dispatcher.set_default_handler(self._on_message, needs_reply_address=True)
         self._bind()
@@ -282,6 +287,7 @@ class SurgeOscClient:
 
     def _bind(self) -> None:
         config = self._config
+        self._ready.clear()
         self._owner = None
         self._owner_left = False
         self._refusal = None
@@ -328,6 +334,7 @@ class SurgeOscClient:
             return
         self._serve(listener)
         self._listen_error = None
+        self._ready.set()
 
     def _join(self, local_ip: str) -> bool:
         """Ask the server that owns the reply port to copy Surge XT's replies to this one."""
@@ -338,6 +345,7 @@ class SurgeOscClient:
         self._owner = (local_ip, self._config.osc_recv_port)
         self._serve(listener)
         if self._lease(listener, attempts=1):
+            self._ready.set()
             threading.Thread(
                 target=self._renew, args=(listener,), name="surge-osc-lease", daemon=True
             ).start()
@@ -379,6 +387,8 @@ class SurgeOscClient:
         with self._bind_lock:
             if self._server is listener and not self._closed:
                 self._listen_error = error
+                if error is None:
+                    self._ready.set()
 
     def _take_over(self, listener: _ReplyServer) -> bool:
         """Bind the reply port its owner left. True once this server owns it, or is closed.
@@ -387,6 +397,10 @@ class SurgeOscClient:
         The holder may be another guest that bound the port first, or the owner answering late.
         """
         config = self._config
+        self._ready.clear()
+        with self._condition:
+            self._handovers += 1
+            self._condition.notify_all()
         deadline = time.monotonic() + _RELAY_TAKEOVER_SECONDS
         owns = False
         while True:
@@ -403,6 +417,7 @@ class SurgeOscClient:
                     self._owner_left = False
                     self._serve(replacement)
                     self._listen_error = None
+                    self._ready.set()
                     owns = True
             if owns:
                 break
@@ -441,7 +456,7 @@ class SurgeOscClient:
     @property
     def reply_mode(self) -> str:
         """direct: this server owns the reply port. shared: its owner passes the replies on."""
-        if self._server is None or self._listen_error:
+        if self._server is None or self._listen_error or not self._ready.is_set():
             return "unavailable"
         return "direct" if self._owner is None else "shared"
 
@@ -502,8 +517,13 @@ class SurgeOscClient:
     def _owner_said(self, address: str, args: tuple[object, ...]) -> None:
         """Guest side: the owner answered a request, or is closing."""
         if address == _RELAY_BYE:
+            # Replies stop now. Reads wait until this server owns the port or has a new owner.
+            self._ready.clear()
             self._owner_left = True
             self._wake.set()
+            with self._condition:
+                self._handovers += 1
+                self._condition.notify_all()
         elif address == _RELAY_OK:
             self._refusal = None
         elif address == _RELAY_REFUSED:
@@ -744,6 +764,7 @@ class SurgeOscClient:
             with self._guests_lock:
                 self._guests.clear()
             self._wake.set()
+            self._ready.set()
             self._sender.close()
             with self._condition:
                 self._listen_error = "OSC client closed."
@@ -769,31 +790,49 @@ class SurgeOscClient:
             return result
         try:
             self._recover_listener()
-            with self._condition:
-                if time.monotonic() >= deadline:
+            # A read sent just before a handover can be answered to a port nobody holds. If the
+            # port changed hands while this read had no answer, it is sent again.
+            while True:
+                if not self.listen_error and not self._ready.wait(deadline - time.monotonic()):
                     result.replies.append(
-                        OscReply("/error", ("OSC query deadline expired before send.",))
+                        OscReply(
+                            "/error",
+                            ("The OSC reply port is changing hands between servers. Try again.",),
+                        )
                     )
                     return result
-                if self.listen_error:
-                    result.replies.append(OscReply("/error", (self.listen_error,)))
-                    return result
-                self._active = result
-                try:
-                    self.send(f"/q{target}", *args)
-                    while True:
-                        end = (
-                            min(deadline, self._last_reply + quiet) if result.replies else deadline
+                with self._condition:
+                    if time.monotonic() >= deadline:
+                        result.replies.append(
+                            OscReply("/error", ("OSC query deadline expired before send.",))
                         )
-                        remaining = end - time.monotonic()
-                        if remaining <= 0 or len(result.replies) > _BULK_LIMIT:
-                            break
-                        self._condition.wait(remaining)
-                    if not result.replies and self._owner is not None:
-                        # Silence may mean the owner is gone. Have the lease checked now.
-                        self._wake.set()
-                finally:
-                    self._active = None
+                        return result
+                    if self.listen_error:
+                        result.replies.append(OscReply("/error", (self.listen_error,)))
+                        return result
+                    handovers = self._handovers
+                    self._active = result
+                    try:
+                        self.send(f"/q{target}", *args)
+                        while True:
+                            if not result.replies and self._handovers != handovers:
+                                break
+                            end = (
+                                min(deadline, self._last_reply + quiet)
+                                if result.replies
+                                else deadline
+                            )
+                            remaining = end - time.monotonic()
+                            if remaining <= 0 or len(result.replies) > _BULK_LIMIT:
+                                break
+                            self._condition.wait(remaining)
+                        if not result.replies and self._owner is not None:
+                            # Silence may mean the owner is gone. Have the lease checked now.
+                            self._wake.set()
+                    finally:
+                        self._active = None
+                    if result.replies or self._handovers == handovers:
+                        break
         finally:
             self._query_lock.release()
         return result

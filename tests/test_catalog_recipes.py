@@ -21,6 +21,16 @@ def test_search_filters() -> None:
     assert catalog.get_spec("filter1_type").choices[2] == "LP 24 dB"  # type: ignore[union-attr]
 
 
+def test_listed_sections_are_the_sections_that_filter() -> None:
+    from surge_xt_mcp import server
+
+    listed = server.list_parameters()["sections"]
+    assert listed == sorted(listed) and {"filter", "macro", "oscillator"} <= set(listed)
+    for section in listed:
+        assert catalog.search_catalog(section=section)
+    assert not catalog.search_catalog(section="no-such-section")
+
+
 def test_effect_names_accept_osc_labels_and_menu_names() -> None:
     assert catalog.effect_id("Rotary") == catalog.effect_id("rotary speaker") == 4
     assert catalog.effect_id(" Reverb 2 ") == 11

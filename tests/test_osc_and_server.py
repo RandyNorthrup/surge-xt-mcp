@@ -305,8 +305,11 @@ def test_servers_on_one_machine_share_the_reply_port() -> None:
         for osc, cursor in zip(clients, cursors, strict=True):
             page = osc.changes(str(cursor), "/param/external", 5, 1.0)
             assert [event["args"] for event in page["events"]] == [(0.5, "50 %")]
-        # The owner closes: one guest binds the port and the other joins it.
+        # The owner closes: one guest binds the port and the other joins it. A read made
+        # during the handover waits for it instead of losing the answer in the gap.
         first.close()
+        for osc in (second, third):
+            assert osc.ping().first_string() == "Factory/Test Patch"
         assert _eventually(
             lambda: sorted(osc.reply_mode for osc in (second, third)) == ["direct", "shared"]
         )
@@ -320,6 +323,57 @@ def test_servers_on_one_machine_share_the_reply_port() -> None:
     finally:
         for osc in clients:
             osc.close()
+        fake.stop()
+
+
+def test_read_during_a_handover_waits_for_it() -> None:
+    """A reply sent before the new owner lists this guest would be lost, so a read waits."""
+    fake = FakeSurge()
+    fake.start()
+    owner, guest = _shared(fake, 2)
+    try:
+        assert guest.ping().ok
+        lease = owner._guests.copy()
+        guest._ready.clear()  # the guest is between owners
+        owner._guests.clear()
+        assert guest.reply_mode == "unavailable"
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+            started = time.monotonic()
+            read = pool.submit(guest.ping)
+            time.sleep(0.3)
+            owner._guests.update(lease)  # the new owner lists the guest
+            guest._ready.set()
+            assert read.result(timeout=2).first_string() == "Factory/Test Patch"
+        assert time.monotonic() - started >= 0.3
+        # A handover that never completes ends the read with a reason, not silence.
+        guest._ready.clear()
+        stuck = guest.query("/patch", timeout=0.2)
+        assert not stuck.ok and "changing hands" in str(stuck.error_text)
+    finally:
+        guest.close()
+        owner.close()
+        fake.stop()
+
+
+def test_read_answered_into_a_handover_is_sent_again() -> None:
+    """The goodbye can arrive after a read went out. Its answer is lost, so the read asks again."""
+    fake = FakeSurge()
+    fake.start()
+    owner, guest = _shared(fake, 2)
+    try:
+        assert guest.ping().ok
+        owner._guests.clear()  # answers stop reaching the guest, which does not know it yet
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+            read = pool.submit(guest.query, "/patch", 2.0)
+            time.sleep(0.2)
+            # The goodbye arrives. The guest finds the port held and joins whoever holds it.
+            guest._owner_said("/surge-xt-mcp/relay/bye", ())
+            answer = read.result(timeout=3)
+        assert answer.first_string() == "Factory/Test Patch", answer.replies
+        assert guest.reply_mode == "shared" and owner.reply_guests == 1
+    finally:
+        guest.close()
+        owner.close()
         fake.stop()
 
 
@@ -369,8 +423,9 @@ def test_guest_keeps_listening_while_the_owner_is_silent(monkeypatch: pytest.Mon
         held = owner._server
         assert held is not None
         held.shutdown()  # the socket stays bound, and nothing reads it
-        assert _eventually(lambda: guest.reply_mode == "unavailable")
-        assert "gone or silent" in str(guest.listen_error)
+        # Unavailable from the start of the handover, then the reason once it has failed.
+        assert _eventually(lambda: "gone or silent" in str(guest.listen_error))
+        assert guest.reply_mode == "unavailable"
         silent = guest.ping()
         assert not silent.ok and silent.error_text == guest.listen_error
         # The owner answers again. The guest notices without being called.

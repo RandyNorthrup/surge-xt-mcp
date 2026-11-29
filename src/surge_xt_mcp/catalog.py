@@ -696,7 +696,10 @@ CATALOG: tuple[ParamSpec, ...] = (
 
 _BY_KEY: dict[str, ParamSpec] = {spec.key: spec for spec in CATALOG}
 
-SECTIONS: tuple[str, ...] = tuple(sorted({spec.section for spec in CATALOG}))
+
+def sections() -> tuple[str, ...]:
+    """Every section of the curated catalog, sorted."""
+    return tuple(sorted({spec.section for spec in CATALOG}))
 
 
 def get_spec(key: str) -> ParamSpec | None:
