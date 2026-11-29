@@ -1,4 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="320" viewBox="0 0 1280 320">
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="340" viewBox="0 0 1280 340" role="img" aria-labelledby="title desc">
+  <title id="title">Surge XT MCP</title>
+  <desc id="desc">AI sound design and live control for the Surge XT synthesizer. Describe a sound, review the recipe, hear it, save it.</desc>
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#0b1026"/>
@@ -10,11 +12,49 @@
       <stop offset="0.5" stop-color="#a78bfa"/>
       <stop offset="1" stop-color="#f472b6"/>
     </linearGradient>
+    <linearGradient id="fill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#a78bfa" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#a78bfa" stop-opacity="0"/>
+    </linearGradient>
+    <pattern id="grid" width="33" height="33" patternUnits="userSpaceOnUse">
+      <path d="M33 0H0V33" fill="none" stroke="#a5b4fc" stroke-width="1" opacity="0.14"/>
+    </pattern>
+    <clipPath id="scope">
+      <rect x="836" y="58" width="372" height="224" rx="16"/>
+    </clipPath>
   </defs>
-  <rect width="1280" height="320" fill="url(#bg)"/>
-  <path d="M0 210 C120 120, 220 290, 360 200 S620 90, 760 190 S1040 280, 1280 140" fill="none" stroke="url(#wave)" stroke-width="7" stroke-linecap="round" opacity="0.95"/>
-  <path d="M0 235 C160 160, 300 300, 480 215 S820 130, 980 220 S1180 260, 1280 190" fill="none" stroke="#22d3ee" stroke-width="3" stroke-linecap="round" opacity="0.45"/>
-  <text x="640" y="118" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="72" font-weight="800" fill="#ffffff">Surge XT MCP</text>
-  <text x="640" y="168" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="27" fill="#c4b5fd">AI sound design and live control for the Surge XT synthesizer</text>
-  <text x="640" y="272" text-anchor="middle" font-family="Consolas, monospace" font-size="20" fill="#67e8f9">design it in words - hear it in Surge XT</text>
+
+  <rect width="1280" height="340" fill="url(#bg)"/>
+  <path d="M0 292 C150 236, 300 330, 470 276 S760 226, 900 286 S1150 322, 1280 262" fill="none" stroke="#22d3ee" stroke-width="2" stroke-linecap="round" opacity="0.28"/>
+
+  <text x="72" y="128" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="68" font-weight="800" fill="#ffffff">Surge XT MCP</text>
+  <text x="74" y="172" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="25" fill="#c4b5fd">AI sound design and live control for Surge XT</text>
+
+  <g font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="17" font-weight="600" text-anchor="middle">
+    <rect x="72" y="212" width="138" height="40" rx="20" fill="#22d3ee" fill-opacity="0.14" stroke="#22d3ee" stroke-opacity="0.7"/>
+    <text x="141" y="238" fill="#a5f3fc">Describe</text>
+    <path d="M222 232h22m-7-7 7 7-7 7" fill="none" stroke="#a5b4fc" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="256" y="212" width="138" height="40" rx="20" fill="#818cf8" fill-opacity="0.16" stroke="#818cf8" stroke-opacity="0.8"/>
+    <text x="325" y="238" fill="#c7d2fe">Design</text>
+    <path d="M406 232h22m-7-7 7 7-7 7" fill="none" stroke="#a5b4fc" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="440" y="212" width="138" height="40" rx="20" fill="#a78bfa" fill-opacity="0.16" stroke="#a78bfa" stroke-opacity="0.8"/>
+    <text x="509" y="238" fill="#ddd6fe">Hear</text>
+    <path d="M590 232h22m-7-7 7 7-7 7" fill="none" stroke="#a5b4fc" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="624" y="212" width="138" height="40" rx="20" fill="#f472b6" fill-opacity="0.14" stroke="#f472b6" stroke-opacity="0.75"/>
+    <text x="693" y="238" fill="#fbcfe8">Save</text>
+  </g>
+
+  <rect x="836" y="58" width="372" height="224" rx="16" fill="#070b1d" fill-opacity="0.72" stroke="#6366f1" stroke-opacity="0.55"/>
+  <g clip-path="url(#scope)">
+    <rect x="836" y="58" width="372" height="224" fill="url(#grid)"/>
+    <path d="M836 250 L886 250 L916 96 L986 150 L1096 150 L1166 250 L1208 250 L1208 282 L836 282 Z" fill="url(#fill)"/>
+    <path d="M836 250 L886 250 L916 96 L986 150 L1096 150 L1166 250 L1208 250" fill="none" stroke="url(#wave)" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+    <path d="M836 196 C876 196, 882 128, 906 128 S936 226, 964 226 S996 112, 1024 112 S1058 236, 1086 236 S1118 140, 1144 140 S1176 204, 1208 204" fill="none" stroke="#22d3ee" stroke-width="2" stroke-linecap="round" opacity="0.5"/>
+  </g>
+  <g font-family="Consolas, 'SF Mono', Menlo, monospace" font-size="13" fill="#a5b4fc">
+    <text x="852" y="82">A</text>
+    <text x="946" y="82">D</text>
+    <text x="1036" y="82">S</text>
+    <text x="1126" y="82">R</text>
+  </g>
 </svg>

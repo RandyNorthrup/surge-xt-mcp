@@ -1,6 +1,6 @@
 # Instrument controls
 
-The server exposes 49 MCP tools. The target is the documented OSC interface of Surge XT 1.3.4. The [OSC reference](../OSC.md) maps each command family to its tool. The [performance example](../../README.md#expressive-performance) shows how to play overlapping voices.
+Verification record for the instrument-control work, when the server exposed 49 MCP tools. The 0.2.0 release adds `describe_patch` and `patch_info`; its checks are in the [0.2.0 release verification](release-0.2.0.md). The target is the documented OSC interface of Surge XT 1.3.4. The [OSC reference](../OSC.md) maps each command family to its tool. The [performance example](../../README.md#expressive-performance) shows how to play overlapping voices.
 
 ## What was exercised
 

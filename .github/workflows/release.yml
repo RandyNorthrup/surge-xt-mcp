@@ -1,0 +1,73 @@
+name: Release
+
+# Pushing a version tag builds the package, tests the built wheel and publishes
+# a GitHub Release with the wheel, source archive and checksums attached.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Build, verify and publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: "3.12"
+      - name: Check the tag against the package version
+        id: version
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(uv run --no-project python -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")
+          if [[ "$TAG" != "v$version" ]]; then
+            echo "Tag $TAG does not match pyproject version $version" >&2
+            exit 1
+          fi
+          grep -q "^## \[$version\]" CHANGELOG.md || { echo "CHANGELOG.md has no [$version] section" >&2; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [[ "$version" =~ (a|b|rc)[0-9]+$ ]]; then echo "prerelease=true" >> "$GITHUB_OUTPUT"; else echo "prerelease=false" >> "$GITHUB_OUTPUT"; fi
+      - name: Install
+        run: uv sync --locked --extra dev
+      - name: Build and install the distributable wheel
+        shell: bash
+        run: |
+          uv build --no-sources
+          uv pip install --no-deps --reinstall-package surge-xt-mcp dist/*.whl
+          uv run --no-sync python -I -c "from pathlib import Path; import sysconfig, surge_xt_mcp; assert Path(surge_xt_mcp.__file__).is_relative_to(sysconfig.get_path('purelib'))"
+      - name: Test installed package
+        run: uv run --no-sync pytest
+      - name: Write checksums and release notes
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          (cd dist && sha256sum surge_xt_mcp-* > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          # The notes are this version's CHANGELOG section, up to the next heading or link list.
+          awk -v version="$VERSION" '
+            /^## \[/ { printing = index($0, "## [" version "]") == 1; next }
+            /^\[[^]]+\]: / { printing = 0 }
+            printing { print }
+          ' CHANGELOG.md > release-notes.md
+          test -s release-notes.md
+          cat release-notes.md
+      - name: Publish the GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
+        run: |
+          flags=(--title "Surge XT MCP $TAG" --notes-file release-notes.md --verify-tag)
+          if [[ "$PRERELEASE" == true ]]; then flags+=(--prerelease); else flags+=(--latest); fi
+          gh release create "$TAG" dist/surge_xt_mcp-* dist/SHA256SUMS.txt "${flags[@]}"

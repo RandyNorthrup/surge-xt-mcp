@@ -12,6 +12,12 @@ In Surge XT: **Menu → OSC Settings** — enable OSC In (default UDP **53280**)
 
 > **Windows note:** Hyper-V/WSL can reserve UDP ranges that include 53280–53281 (`netsh interface ipv4 show excludedportrange protocol=udp`). If `surge_status` reports a reply-port bind error or queries time out, pick a free pair (for example In `48000`, Out `48001`) in Surge XT's OSC Settings and set `SURGE_OSC_SEND_PORT` / `SURGE_OSC_RECV_PORT` to match, then restart Surge XT. Sending still works when only the reply port is blocked, but readback (`get_parameter`, current patch) needs the reply path.
 
+## One reply port, one server
+
+Surge XT sends every reply to a single UDP port, so one server process owns that port. A second server started by another MCP client cannot bind it. Its live tools then return an error that names the cause, while its offline tools keep working. It binds the port on a later call once the first server has exited.
+
+To use several MCP clients at once, run one server with `--transport http` and point each client at `http://127.0.0.1:8000/mcp`.
+
 ## Messages used
 
 The implementation follows the [Surge XT 1.3.4 OSC dispatcher](https://github.com/surge-synthesizer/surge/blob/release_xt_1.3.4/src/surge-xt/osc/OpenSoundControl.cpp) and the [effect slot and type definitions](https://github.com/surge-synthesizer/surge/blob/release_xt_1.3.4/src/common/SurgeStorage.h).
@@ -39,6 +45,25 @@ The listener accepts replies from the configured IPv4 synth host. It collects ma
 2. Start the server (`uv run surge-xt-mcp`) in the MCP Inspector: `npx @modelcontextprotocol/inspector uv run surge-xt-mcp`.
 3. Call `surge_status` (expect `connected: true` and the patch path), `play_chord` with `["C3","Eb3","G3"]` (expect sound), `set_parameter` `filter1_cutoff` to `0.2` (expect the sound to darken), then `get_parameter` (expect a display string such as a Hz value).
 4. Call `stop_notes`. If step 3 times out, run `surge_doctor` and check the two ports match Surge XT's OSC Settings window.
+
+## Real units behind normalized values
+
+Float parameters travel as 0–1. Surge XT's `/doc` reply gives the range behind each one, and `get_parameter` returns the display string. The recipe engine converts with these ranges, read from Surge XT 1.3.4.
+
+| Control | Range behind 0–1 | Conversion |
+| --- | --- | --- |
+| Filter cutoff, scene highpass | −60 to +70 and −72 to +15 semitones from 440 Hz | `Hz = 440 × 2^(semitones / 12)` |
+| Envelope attack, decay, release | −8 to +5 | `seconds = 2^value` |
+| Portamento | −8 to +2 | `seconds = 2^value` |
+| LFO rate | −7 to +9 | `Hz = 2^value` |
+| Filter envelope amount | −96 to +96 semitones | linear |
+| Unison detune | 0 to 100 cents | linear |
+| Mixer levels | −∞ to 0 dB | `dB = 60 × log10(value)` |
+| Pan, width, filter balance and feedback | −100 % to +100 % | linear, 0.5 is center |
+
+Unison detune is audible only when the oscillator has more than one unison voice. Cutoff and resonance do nothing while the filter type is Off, which is how the Init templates start. The numbered controls `param1`–`param7` of an oscillator and `param1`–`param12` of an effect slot change name, kind and range with the selected type, so read them after changing the type. `apply_recipe` does this for you: it validates such a control once Surge XT confirms the type chosen earlier in the same recipe.
+
+`describe_patch` builds its summary from one `/q/all_params` dump, one `/q/all_mods` dump and a bypass query per active effect slot.
 
 ## Advanced controls
 

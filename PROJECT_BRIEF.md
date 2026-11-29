@@ -1,11 +1,11 @@
 # Project Brief — Surge XT MCP
 
-Status: **0.2.0 release candidate in platform verification.** The original beta decisions are recorded below. Update this file whenever the product contract changes; `PLAN.md` tracks delivery.
+Status: **0.2.0 released (2026-11-29).** The original beta decisions are recorded below, followed by the scope added since. Update this file whenever the product contract changes; `PLAN.md` tracks delivery.
 
 ## Problem and users
 
 - **Problem:** Surge XT is one of the most powerful free synthesizers (2 scenes, 3 oscillators per scene, deep modulation, ~3,000 bundled patches), but sound design requires manual knob work. AI assistants cannot hear, browse, or shape it.
-- **Primary users:** music producers and sound designers who use MCP clients (Claude Desktop, Claude Code, Cursor) and want to design, find, and tweak Surge XT sounds conversationally.
+- **Primary users:** music producers and sound designers who use MCP clients (Claude Desktop, Claude Code, Cursor, VS Code, Codex, Gemini CLI, Windsurf and others) and want to design, find, and tweak Surge XT sounds conversationally.
 - **Secondary users:** MCP developers who need a reference-quality audio MCP server; researchers auditioning patches programmatically.
 - **Excluded for v1:** non-Surge synths, full DAW control (transport/mixing beyond Surge XT), mobile apps.
 
@@ -33,14 +33,14 @@ Status: **0.2.0 release candidate in platform verification.** The original beta 
 
 - Shape: local MCP server package, single-user, runs on the same machine as Surge XT (OSC over loopback by default; LAN via `SURGE_OSC_HOST`).
 - Platforms: Windows, macOS, Linux; Python 3.11+; stdio primary, Streamable HTTP optional.
-- Distribution: public GitHub repo `RandyNorthrup/surge-xt-mcp`, semver with prerelease beta tags, GitHub Releases; PyPI after beta feedback. No telemetry, no update checks, no license checks. Works indefinitely if upstream services disappear.
+- Distribution: public GitHub repo `RandyNorthrup/surge-xt-mcp`, semver, GitHub Releases with the wheel, source archive and checksums attached by a tag-driven workflow. MCP clients install the release wheel with `uvx`. PyPI remains an owner account action. No telemetry, no update checks, no license checks. Works indefinitely if upstream services disappear.
 - Signing: N/A — no binaries; users verify via Git tags/checksums. Rollback = pin a previous tag in the client config.
 
 ## Brand, accessibility, quality targets
 
 - Brand: original banner/social artwork in `assets/` (waveform motif, dark violet/cyan). No Surge XT logo reuse (not affiliated). README is the storefront: banner, badges, copy-ready client configs.
 - Accessibility: server is text/CLI only; docs use plain language and real units. N/A for screen-reader UI testing with reason: no visual UI is shipped.
-- Quality gates: ruff, mypy strict, pytest (including fake-Surge OSC round-trip and red-drill-style negative cases), CI on Windows/Ubuntu/macOS × Python 3.11–3.13. Every README command must have been run successfully.
+- Quality gates: ruff, mypy strict, pytest (including fake-Surge OSC round-trip and red-drill-style negative cases), CI on Windows/Ubuntu/macOS × Python 3.11–3.14. Every README command must have been run successfully.
 - Performance: patch scan of ~3,000 files must stay interactive (limit-capped); OSC queries settle in under the configured timeout.
 
 ## Data, security, operations
@@ -56,9 +56,11 @@ Status: **0.2.0 release candidate in platform verification.** The original beta 
 | Stack: Python + FastMCP (official `mcp` SDK) | Confirmed | Owner selected; aligns with surgepy/numpy path |
 | Control: OSC-first for standard installer + optional surgepy + file browsing | Confirmed | Owner asked for most feature-rich, robust, standard-release compatible; surgepy cannot be required (native build) |
 | Scope: everything, shipped as 0.1.0 beta | Confirmed | Owner direction |
-| License: MIT for this server; Surge XT remains GPL-3.0 | Assumed (reversible) | No Surge code is linked or redistributed |
+| License: MIT for this server; Surge XT remains GPL-3.0 | Confirmed | Owner direction 2026-11-29. No Surge code is linked or redistributed. `LICENSE` is the plain MIT text; the Surge XT notice is in `NOTICE` |
 | Repo: `RandyNorthrup/surge-xt-mcp`, public | Confirmed | Owner: repo will be public |
 | PyPI name `surge-xt-mcp` | Open (non-blocking) | Reserve at first PyPI publish; owner owns the account action |
+| Install path: release wheel through `uvx` | Confirmed | Needs only uv. No git, no build step, and each install counts toward the release download total |
+| One server per synth | Confirmed | Surge XT sends replies to one UDP port. A second server reports the conflict and binds when the port is free. Several clients share one server over Streamable HTTP |
 
 ## Production workflow expansion
 
@@ -73,3 +75,11 @@ The original beta targeted the 1.3 series. The 1.3.0 dispatcher rejects current-
 Cover every command family in the documented Surge XT 1.3.4 OSC interface. Include independently held MIDI/frequency voices, all five note expressions, timed polyphonic performance, category navigation, deformation, individual modulation routes, and tuning search-folder selection/reset. Verify operations from live replies when available and describe send-only operations explicitly.
 
 Clients can follow synth changes with independent bounded cursors, including exact-address readback on hosts that omit broadcasts. Long scores support background execution, progress and independent cancellation.
+
+## 0.2.0 release readiness
+
+A user who types a sentence must hear what they asked for. Recipes are therefore written in real units against the ranges Surge XT reports, set every control they depend on (oscillator algorithm, unison voices, filter type, mutes), name the factory template to start from, and may add effects and modulation routes. Keywords match whole words. The engine confirms each step, and a numbered control is validated against the algorithm chosen earlier in the same recipe.
+
+`describe_patch` answers "what is this sound?" in one call, and `patch_info` reads a patch file's author and comment offline. Patch search matches the pack folder. Every tool carries a title and read-only, destructive and idempotent hints. The handshake reports this server's own version.
+
+Install documentation covers each mainstream MCP client with a configuration that was run or checked against that client's documentation. A docs test keeps the published install URL, tool count and illustrated example in step with the code.

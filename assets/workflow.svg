@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="470" viewBox="0 0 1280 470" role="img" aria-labelledby="title desc">
+  <title id="title">From a sentence to a confirmed Surge XT patch</title>
+  <desc id="desc">A request for a wide evolving pad with reverb becomes a recipe in real units. Surge XT reads every value back: seven unison voices, 24 cents of detune, a 900 hertz cutoff, a 700 millisecond attack and Reverb 2 at 30 percent mix. All 36 steps are confirmed.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b1026"/>
+      <stop offset="0.6" stop-color="#171038"/>
+      <stop offset="1" stop-color="#2a0f45"/>
+    </linearGradient>
+  </defs>
+  <rect width="1280" height="470" rx="18" fill="url(#bg)"/>
+
+  <g font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif">
+    <!-- 1. the request -->
+    <rect x="40" y="48" width="330" height="374" rx="16" fill="#0b1026" fill-opacity="0.7" stroke="#22d3ee" stroke-opacity="0.55"/>
+    <text x="64" y="88" font-size="15" font-weight="700" fill="#67e8f9" letter-spacing="1.5">1 · YOU ASK</text>
+    <rect x="64" y="112" width="282" height="136" rx="14" fill="#22d3ee" fill-opacity="0.1"/>
+    <text font-size="19" fill="#e0f2fe">
+      <tspan x="82" y="148">“Design a wide evolving</tspan>
+      <tspan x="82" y="176">pad with reverb, play it,</tspan>
+      <tspan x="82" y="204">then save it as</tspan>
+      <tspan x="82" y="232" font-style="italic">Night Glass.”</tspan>
+    </text>
+    <text font-size="15" fill="#94a3b8">
+      <tspan x="64" y="296">Any MCP client: Claude, Cursor,</tspan>
+      <tspan x="64" y="318">VS Code, Codex, Gemini CLI,</tspan>
+      <tspan x="64" y="340">Windsurf, Zed and more.</tspan>
+    </text>
+    <text x="64" y="392" font-size="14" fill="#64748b">No knob turning. No DAW changes.</text>
+
+    <!-- 2. the recipe -->
+    <path d="M384 235h34m-9-9 9 9-9 9" fill="none" stroke="#a5b4fc" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="432" y="48" width="416" height="374" rx="16" fill="#0b1026" fill-opacity="0.7" stroke="#818cf8" stroke-opacity="0.6"/>
+    <text x="456" y="88" font-size="15" font-weight="700" fill="#a5b4fc" letter-spacing="1.5">2 · AN INSPECTABLE RECIPE</text>
+    <g font-family="Consolas, 'SF Mono', Menlo, monospace" font-size="15">
+      <text fill="#818cf8">
+        <tspan x="456" y="130">osc/1/type</tspan>
+        <tspan x="456" y="162">osc/1/param7</tspan>
+        <tspan x="456" y="194">osc/1/param6</tspan>
+        <tspan x="456" y="226">filter/1/cutoff</tspan>
+        <tspan x="456" y="258">aeg/attack</tspan>
+        <tspan x="456" y="290">aeg/release</tspan>
+        <tspan x="456" y="322">fx/a/4/type</tspan>
+        <tspan x="456" y="354">mod vlfo_1</tspan>
+      </text>
+      <text fill="#e2e8f0">
+        <tspan x="614" y="130">Classic sawtooth</tspan>
+        <tspan x="614" y="162">7 unison voices</tspan>
+        <tspan x="614" y="194">24 cents of detune</tspan>
+        <tspan x="614" y="226">Cutoff 900 Hz</tspan>
+        <tspan x="614" y="258">Attack 0.7 s</tspan>
+        <tspan x="614" y="290">Release 3 s</tspan>
+        <tspan x="614" y="322">Reverb 2, mix 30 %</tspan>
+        <tspan x="614" y="354">10 s filter sweep</tspan>
+      </text>
+    </g>
+    <text x="456" y="396" font-size="14" fill="#64748b">Every step carries its unit and its reason.</text>
+
+    <!-- 3. the readback -->
+    <path d="M862 235h34m-9-9 9 9-9 9" fill="none" stroke="#a5b4fc" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="910" y="48" width="330" height="374" rx="16" fill="#0b1026" fill-opacity="0.7" stroke="#f472b6" stroke-opacity="0.55"/>
+    <text x="934" y="88" font-size="15" font-weight="700" fill="#f9a8d4" letter-spacing="1.5">3 · SURGE XT CONFIRMS</text>
+    <g font-family="Consolas, 'SF Mono', Menlo, monospace" font-size="15">
+      <text fill="#f472b6">
+        <tspan x="934" y="130">Unison Voices</tspan>
+        <tspan x="934" y="162">Unison Detune</tspan>
+        <tspan x="934" y="194">Cutoff</tspan>
+        <tspan x="934" y="226">Attack</tspan>
+        <tspan x="934" y="258">Release</tspan>
+        <tspan x="934" y="290">Reverb 2 Mix</tspan>
+      </text>
+      <text fill="#fce7f3">
+        <tspan x="1082" y="130">7 voices</tspan>
+        <tspan x="1082" y="162">24.00 cents</tspan>
+        <tspan x="1082" y="194">900.00 Hz</tspan>
+        <tspan x="1082" y="226">700.0 ms</tspan>
+        <tspan x="1082" y="258">3.00 s</tspan>
+        <tspan x="1082" y="290">30.00 %</tspan>
+      </text>
+    </g>
+    <rect x="934" y="318" width="282" height="56" rx="12" fill="#22c55e" fill-opacity="0.14" stroke="#22c55e" stroke-opacity="0.6"/>
+    <text x="1075" y="353" font-size="19" font-weight="700" fill="#86efac" text-anchor="middle">36 of 36 steps confirmed</text>
+    <text x="934" y="400" font-size="14" fill="#64748b">Read back over OSC, never assumed.</text>
+  </g>
+</svg>

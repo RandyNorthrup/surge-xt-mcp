@@ -1266,7 +1266,7 @@ wheels = [
 
 [[package]]
 name = "surge-xt-mcp"
-version = "0.2.0rc2"
+version = "0.2.0"
 source = { editable = "." }
 dependencies = [
     { name = "mcp" },
