@@ -2379,7 +2379,7 @@ Several servers (0.2.1): servers on one machine share Surge XT's reply port, so 
       "TASK-SHARE"
     ],
     "pending_operations": [],
-    "next_action": "Push tag v0.2.1 and confirm that PyPI and the GitHub Release show 0.2.1 with matching hashes.",
+    "next_action": "None for 0.2.1. The tag is pushed, and PyPI and the GitHub Release show 0.2.1 with matching hashes.",
     "source_revision": "6535fadfc553ee0849b51ba2f7aeeb3c8805fee3"
   }
 }
