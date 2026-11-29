@@ -37,6 +37,7 @@ jobs:
         shell: bash
         run: |
           uv build --no-sources
+          uvx twine check --strict dist/*
           uv pip install --no-deps --reinstall-package surge-xt-mcp dist/*.whl
           uv run --no-sync python -I -c "from pathlib import Path; import sysconfig, surge_xt_mcp; assert Path(surge_xt_mcp.__file__).is_relative_to(sysconfig.get_path('purelib'))"
       - name: Test installed package

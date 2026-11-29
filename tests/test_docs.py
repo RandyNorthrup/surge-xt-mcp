@@ -109,3 +109,20 @@ def test_workflow_figure_shows_a_real_recipe() -> None:
         assert shown in figure and shown in reasons, shown
     assert [m.source for m in recipe.modulations] == ["vlfo_1"]
     assert any(s.address == "/param/fx/a/4/type" and s.value == 11 for s in recipe.steps)
+
+
+def test_package_description_works_outside_the_repository() -> None:
+    """PyPI shows the description without the repository, so nothing in it may be relative."""
+    from importlib.metadata import metadata
+
+    packaged = metadata("surge-xt-mcp")
+    description = str(packaged.get("Description") or packaged.get_payload())
+    assert len(description) > 5000
+    assert not re.findall(r"\]\((?!https?://|#)[^)]+\)", description)
+    assert not re.findall(r'(?:href|src)="(?!https?://|#)[^"]+"', description)
+    tag = f"RandyNorthrup/surge-xt-mcp/v{__version__}/assets/banner.svg"
+    assert f'src="https://raw.githubusercontent.com/{tag}"' in description
+    assert f"surge-xt-mcp/blob/v{__version__}/docs/OSC.md" in description
+    assert 'href="#quick-start"' in description
+    # The README in the repository keeps relative paths, which GitHub resolves per branch.
+    assert 'src="assets/banner.svg"' in README and "](docs/OSC.md)" in README
