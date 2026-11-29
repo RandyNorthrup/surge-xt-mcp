@@ -27,7 +27,15 @@ The default suite needs no synth. It uses real UDP sockets and real MCP clients 
 
 ## Test against a real synth
 
-Some tests change patches, tuning and performance state, so they only run when you point them at a **disposable** Surge XT instance. Start a second Surge XT (or `surge-xt-cli`) on its own OSC ports, then:
+Some tests change patches, tuning and performance state, so they only run when you point them at a **disposable** Surge XT instance on its own OSC ports. Use the standalone application, or build the command-line player:
+
+```console
+bash tests/build-surge-xt-cli.sh build/surge-xt
+```
+
+The script prints the path of the player. Start it with `--osc-in-port=48210 --osc-out-port=48211 --no-stdin`. Do not use the `surge-xt-cli` from the 1.3.4 installer: it runs OSC notes on two threads at once and exits at random under these tests. The script builds the same source with the [upstream fix](https://github.com/surge-synthesizer/surge/issues/7779).
+
+Then run:
 
 ```console
 SURGE_TEST_DISPOSABLE=1 SURGE_OSC_SEND_PORT=48210 SURGE_OSC_RECV_PORT=48211 uv run pytest tests/test_mcp_workflows.py
@@ -50,4 +58,4 @@ Recipes live in [`src/surge_xt_mcp/recipes.py`](src/surge_xt_mcp/recipes.py). Wr
 
 ## Releases
 
-Maintainers cut a release by updating the version in `pyproject.toml`, the install URLs in `README.md` and `examples/`, and the `CHANGELOG.md` heading, then pushing a `v<version>` tag. The release workflow tests the built wheel and publishes it with checksums.
+Maintainers cut a release by updating the version in `pyproject.toml` and the `CHANGELOG.md` heading, then pushing a `v<version>` tag. The release workflow tests the built wheel, publishes it with checksums as a GitHub Release, and uploads the same files to PyPI through trusted publishing. No PyPI token is involved: PyPI trusts the `release.yml` workflow of this repository running in the `pypi` environment.

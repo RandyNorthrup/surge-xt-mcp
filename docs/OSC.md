@@ -12,11 +12,27 @@ In Surge XT: **Menu → OSC Settings** — enable OSC In (default UDP **53280**)
 
 > **Windows note:** Hyper-V/WSL can reserve UDP ranges that include 53280–53281 (`netsh interface ipv4 show excludedportrange protocol=udp`). If `surge_status` reports a reply-port bind error or queries time out, pick a free pair (for example In `48000`, Out `48001`) in Surge XT's OSC Settings and set `SURGE_OSC_SEND_PORT` / `SURGE_OSC_RECV_PORT` to match, then restart Surge XT. Sending still works when only the reply port is blocked, but readback (`get_parameter`, current patch) needs the reply path.
 
-## One reply port, one server
+## One reply port, several servers
 
-Surge XT sends every reply to a single UDP port, so one server process owns that port. A second server started by another MCP client cannot bind it. Its live tools then return an error that names the cause, while its offline tools keep working. It binds the port on a later call once the first server has exited.
+Surge XT sends every reply to a single UDP port, and one process can bind it. Each MCP client usually starts a server of its own, so the servers on one machine share the port among themselves.
 
-To use several MCP clients at once, run one server with `--transport http` and point each client at `http://127.0.0.1:8000/mcp`.
+The first server to start binds the port and owns it. A server that finds the port taken opens a socket of its own and sends the owner a request from it. The owner then sends that socket a copy of every OSC datagram that arrives from Surge XT's address. Each server still sends its own queries straight to Surge XT.
+
+| Message | From | Meaning |
+| --- | --- | --- |
+| `/surge-xt-mcp/relay <synth host> <OSC In port>` | Guest | Copy the replies to the socket this came from. Sent again every 1.5 seconds. |
+| `/surge-xt-mcp/relay/ok <seconds>` | Owner | The request is in force for six seconds. |
+| `/surge-xt-mcp/relay/refused <reason>` | Owner | The owner controls a different Surge XT, or already serves 32 guests. The guest reports the reason in `listen_error`. |
+| `/surge-xt-mcp/relay/bye` | Either | The sender is closing. |
+
+- **Takeover.** An owner that closes says so, and a guest binds the port within a moment. An owner that was killed is noticed at the next renewal, or right after a query that got no answer. The first guest to bind the port becomes the owner and the others ask it instead.
+- **A silent owner.** A guest keeps its own socket until it holds the port. While the port is taken and nothing answers there, the guest's reads return an error, `reply_port_mode` is `unavailable`, and the guest keeps asking. Notes and other messages that need no reply still reach the synth. It carries on by itself when a server answers again.
+- **Scope.** The owner honors requests from its own machine only, and only for the Surge XT it controls. Copies go to the socket that asked.
+- **Other programs.** A program that is not this server answers no request. The server then reports that the port is taken, keeps its offline tools working and retries on later calls. Servers older than 0.2.1 neither ask nor answer.
+- **Changes.** Every server hears every reply, including the answers to another server's queries. `poll_osc_changes` therefore reports a pushed parameter, patch, wavetable or tuning value only when it differs from the value that server last saw at the address. Each answer to a server's own query counts as a reading, in a full parameter dump too, and a query returns the latest answer for its address. Patch loads, errors and modulation routes pass through this filter unchanged.
+- **Addresses.** The reply address is IPv4, because Surge XT sends OSC over IPv4. Another value for `SURGE_OSC_LISTEN_HOST` is reported as an error.
+
+A client on another machine cannot share a port this way. Run one server with `--transport http` and point each client at `http://127.0.0.1:8000/mcp`.
 
 ## Messages used
 
@@ -37,7 +53,7 @@ The implementation follows the [Surge XT 1.3.4 OSC dispatcher](https://github.co
 | Wavetable | `/wavetable/<a,b>/osc/<1-3>/id`, `.../incr`, `.../decr` | Query ID for the index and name. Setting an ID takes a float. |
 | Tuning | `/tuning/scl`, `/tuning/kbm` | Absolute file path without the matching extension. Prefix with `/q` to read the active label. |
 
-The listener accepts replies from the configured IPv4 synth host. It collects matching packets only while a query is active and serializes simultaneous queries on the shared reply port. Surge uses UDP without transaction IDs or a guaranteed count for bulk dumps. Discovery reports observed controls, and targeted edits compare readback against the requested value. Float readback uses a normalized tolerance of 0.0001, or 0.001 for smoothed macros. Integer and switch values must match exactly. Notes and MIDI controller changes have no acknowledgment.
+The listener accepts replies from the configured IPv4 synth host, or from the server that owns the reply port when it shares one. It collects matching packets only while a query is active and serializes simultaneous queries on the shared reply port. Surge uses UDP without transaction IDs or a guaranteed count for bulk dumps. Discovery reports observed controls, and targeted edits compare readback against the requested value. Float readback uses a normalized tolerance of 0.0001, or 0.001 for smoothed macros. Integer and switch values must match exactly. Notes and MIDI controller changes have no acknowledgment.
 
 ## Live verification (manual, 2 minutes)
 

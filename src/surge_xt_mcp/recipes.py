@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 # Ranges from Surge XT 1.3.4 /doc replies (Init Saw, scene A).
 _CUTOFF_SEMITONES = (-60.0, 70.0)  # relative to 440 Hz
 _ENVELOPE_LOG2_SECONDS = (-8.0, 5.0)
+ENVELOPE_FLOOR_SECONDS = 2.0**-8  # about 3.9 ms
 _GLIDE_LOG2_SECONDS = (-8.0, 2.0)
 _LFO_LOG2_HZ = (-7.0, 9.0)
 _FILTER_ENVELOPE_SEMITONES = (-96.0, 96.0)
@@ -54,8 +55,17 @@ def cutoff_from_hz(hz: float) -> float:
 
 
 def envelope_from_seconds(seconds: float) -> float:
-    """Normalized envelope stage time for a duration in seconds."""
+    """Normalized envelope stage time for a duration in seconds. The shortest stage is 0."""
+    if seconds <= ENVELOPE_FLOOR_SECONDS:
+        return 0.0
     return _normalize(math.log2(seconds), _ENVELOPE_LOG2_SECONDS)
+
+
+def _stage_text(stage: str, seconds: float) -> str:
+    # Below the floor every request is the same wire value, so the step names that instead.
+    if seconds <= ENVELOPE_FLOOR_SECONDS:
+        return f"{stage.capitalize()} as fast as Surge XT allows."
+    return f"{stage.capitalize()} {seconds:g} s."
 
 
 def glide_from_seconds(seconds: float) -> float:
@@ -389,7 +399,7 @@ def _custom(_: set[str]) -> _Voice:
 
 # First match wins, so a "pluck bass" is a bass and a "string pad" is a pad.
 _FAMILIES = (
-    ({"bass", "reese", "sub", "808"}, _bass),
+    ({"bass", "reese"}, _bass),
     ({"pluck", "plucked", "arp", "arpeggio", "harp"}, _pluck),
     ({"bell", "chime", "glockenspiel", "mallet", "kalimba"}, _bell),
     ({"pad", "ambient", "atmospheric", "atmosphere", "wash"}, _pad),
@@ -400,12 +410,16 @@ _FAMILIES = (
     ({"lead", "solo", "melody"}, _lead),
     ({"drone", "texture", "soundscape"}, _drone),
 )
+# Words that name a family only when no other family is mentioned: a "sub pad" is a pad.
+_WEAK_FAMILIES = (({"sub", "808"}, _bass),)
 
 
 def _words(description: str) -> set[str]:
     """Whole words plus simple singular forms, so 'subtle' never reads as 'sub'."""
     found = set(re.findall(r"[a-z0-9]+", description.lower()))
-    return found | {w[:-1] for w in found if len(w) > 3 and w.endswith("s")}
+    singular = {w[:-1] for w in found if len(w) > 3 and w.endswith("s")}
+    singular |= {w[:-2] for w in found if len(w) > 4 and w.endswith("es")}  # basses, brasses
+    return found | singular
 
 
 def _unison(voice: _Voice, voices: int, cents: float, why: str) -> None:
@@ -414,6 +428,9 @@ def _unison(voice: _Voice, voices: int, cents: float, why: str) -> None:
         lead.voices = max(lead.voices, voices)
         lead.detune_cents = max(lead.detune_cents, cents)
         voice.reasons["unison"] = why
+    else:
+        # This algorithm has no unison voices to spread, so the width comes from a chorus.
+        voice.effects.setdefault(2, "chorus")
 
 
 def _modify(voice: _Voice, words: set[str]) -> None:
@@ -473,14 +490,25 @@ def _modify(voice: _Voice, words: set[str]) -> None:
         voice.modulations.append(
             RecipeModulation("vlfo_1", "pitch", 0.012, "A 5.5 Hz vibrato of about 17 cents.")
         )
-    if words & {"glide", "gliding", "portamento", "legato", "slide"}:
+    glide = bool(words & {"glide", "gliding", "portamento", "legato", "slide"})
+    if glide:
         voice.glide_seconds = max(voice.glide_seconds, 0.12)
         voice.play_mode = PLAY_MONO_FINGERED
         voice.reasons["glide"] = "Glide request: overlapping notes slide over 120 ms."
     if words & {"mono", "monophonic"}:
-        voice.play_mode = PLAY_MONO
+        # Fingered mono keeps the requested glide for overlapping notes only.
+        voice.play_mode = PLAY_MONO_FINGERED if glide else PLAY_MONO
     if words & {"poly", "polyphonic", "chord"}:
         voice.play_mode = PLAY_POLY
+        if glide:
+            voice.reasons["glide"] = "Glide request: each note slides from the last over 120 ms."
+        else:
+            # A family's own glide belongs to its mono voicing. Chords should not slide.
+            voice.glide_seconds = 0.0
+    if "sub" in words and voice.title != "Bass" and voice.oscillators[0].algorithm == OSC_CLASSIC:
+        voice.oscillators[0].controls.append(
+            (4, 0.4, "Sub-oscillator at 40 % adds weight one octave down.")
+        )
     if words & {"noisy", "breathy", "airy", "noise"}:
         voice.noise_db = -18.0
     if words & {"distorted", "distortion", "gritty", "dirty", "overdriven", "crunchy"}:
@@ -581,7 +609,7 @@ def _steps(voice: _Voice, scene: str) -> list[RecipeStep]:
             add(
                 f"{p}/{name}/{stage}",
                 envelope_from_seconds(seconds),
-                f"{stage.capitalize()} {seconds:g} s. {why}",
+                f"{_stage_text(stage, seconds)} {why}",
             )
         add(f"{p}/{name}/sustain", envelope.sustain, f"Sustain {envelope.sustain:.0%}. {why}")
 
@@ -640,7 +668,9 @@ def design_sound(description: str, scene: str = "a") -> SoundRecipe:
     """
     scene = scene.lower() if scene.lower() in {"a", "b"} else "a"
     words = _words(description)
-    build = next((make for keywords, make in _FAMILIES if words & keywords), _custom)
+    build = next(
+        (make for keywords, make in (*_FAMILIES, *_WEAK_FAMILIES) if words & keywords), _custom
+    )
     voice = build(words)
     _modify(voice, words)
     prefix = f"/param/{scene}/"

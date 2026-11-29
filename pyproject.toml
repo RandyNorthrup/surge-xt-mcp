@@ -1,12 +1,12 @@
 [build-system]
-requires = ["hatchling>=1.27"]
+requires = ["hatchling>=1.27", "hatch-fancy-pypi-readme>=24.1"]
 build-backend = "hatchling.build"
 
 [project]
 name = "surge-xt-mcp"
-version = "0.2.0"
+version = "0.2.1"
 description = "MCP server for Surge XT sound design, live OSC control, patch management, and offline rendering"
-readme = "README.md"
+dynamic = ["readme"]
 license = "MIT"
 license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.11"
@@ -63,6 +63,26 @@ surge-xt-mcp = "surge_xt_mcp.server:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/surge_xt_mcp"]
+
+# PyPI shows the README outside the repository, where relative links and images break.
+# The package description therefore points at the files of the matching release tag.
+[tool.hatch.metadata.hooks.fancy-pypi-readme]
+content-type = "text/markdown"
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.fragments]]
+path = "README.md"
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = 'src="assets/'
+replacement = 'src="https://raw.githubusercontent.com/RandyNorthrup/surge-xt-mcp/v$HFPR_VERSION/assets/'
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = 'href="(?!https?://|#)([^"]+)"'
+replacement = 'href="https://github.com/RandyNorthrup/surge-xt-mcp/blob/v$HFPR_VERSION/\1"'
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = '\]\((?!https?://|#)([^)\s]+)\)'
+replacement = '](https://github.com/RandyNorthrup/surge-xt-mcp/blob/v$HFPR_VERSION/\1)'
 
 [tool.ruff]
 line-length = 100

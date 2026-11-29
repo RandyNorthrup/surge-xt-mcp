@@ -1,10 +1,18 @@
 name: Release
 
 # Pushing a version tag builds the package, tests the built wheel and publishes
-# a GitHub Release with the wheel, source archive and checksums attached.
+# a GitHub Release with the wheel, source archive and checksums attached. The same
+# files then go to PyPI through trusted publishing, so no PyPI token is stored here.
+# Running the workflow by hand publishes the files of an existing release to PyPI.
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag whose files go to PyPI, for example v0.2.0
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -12,6 +20,7 @@ permissions:
 jobs:
   release:
     name: Build, verify and publish
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -43,6 +52,7 @@ jobs:
         shell: bash
         run: |
           uv build --no-sources
+          uvx twine check --strict dist/*
           uv pip install --no-deps --reinstall-package surge-xt-mcp dist/*.whl
           uv run --no-sync python -I -c "from pathlib import Path; import sysconfig, surge_xt_mcp; assert Path(surge_xt_mcp.__file__).is_relative_to(sysconfig.get_path('purelib'))"
       - name: Test installed package
@@ -71,3 +81,41 @@ jobs:
           flags=(--title "Surge XT MCP $TAG" --notes-file release-notes.md --verify-tag)
           if [[ "$PRERELEASE" == true ]]; then flags+=(--prerelease); else flags+=(--latest); fi
           gh release create "$TAG" dist/surge_xt_mcp-* dist/SHA256SUMS.txt "${flags[@]}"
+
+  pypi:
+    name: Publish to PyPI
+    needs: release
+    # A manual run skips the build job and publishes a release that already exists.
+    if: ${{ !cancelled() && (needs.release.result == 'success' || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: pypi
+      url: https://pypi.org/project/surge-xt-mcp/
+    permissions:
+      contents: read
+      id-token: write # lets PyPI verify this workflow run; nothing else can mint the token
+    steps:
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - name: Download the files of the GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir release
+          cd release
+          sha256sum --check --strict SHA256SUMS.txt
+          # Publish only the packages the release job built and listed. Any other file
+          # attached to the release stays behind.
+          mkdir ../dist
+          awk '{ sub(/^[*]/, "", $2); print $2 }' SHA256SUMS.txt | while read -r name; do
+            case "$name" in
+              surge_xt_mcp-*.whl | surge_xt_mcp-*.tar.gz) mv -- "$name" ../dist/ ;;
+              *) echo "Unexpected entry in SHA256SUMS.txt: $name" >&2; exit 1 ;;
+            esac
+          done
+          ls -l ../dist
+      - name: Publish the same files to PyPI
+        # Files PyPI already has are skipped, so a rerun after a partial upload completes it.
+        run: uv publish --trusted-publishing always --check-url https://pypi.org/simple/ dist/*

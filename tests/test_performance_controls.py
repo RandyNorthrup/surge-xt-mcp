@@ -710,6 +710,7 @@ class DumpSynth:
     def __init__(self) -> None:
         self.scene_mode = 0.0
         self.reachable = True
+        self.routes_error = ""
 
     def ping(self) -> QueryResult:
         return self.query("/patch")
@@ -722,6 +723,8 @@ class DumpSynth:
         if address == "/patch":
             return QueryResult(address, [OscReply(address, ("/factory/Keys/Glass",))])
         if address == "/all_mods":
+            if self.routes_error:
+                return QueryResult(address, [OscReply("/error", (self.routes_error,))])
             return QueryResult(
                 address, [OscReply("/mod/a/vlfo_2", ("/param/a/filter/1/cutoff", 0.25))]
             )
@@ -779,6 +782,13 @@ def test_describe_patch_summarizes_one_dump(monkeypatch: pytest.MonkeyPatch) -> 
     assert list(server.describe_patch(both_scenes=True)["scenes"]) == ["a", "b"]
     peer.scene_mode = 2.0
     assert server.describe_patch()["scenes"]["b"]["oscillators"][0]["type"] == "Sine"
+    assert summary["complete"] and summary["incomplete"] == []
+    # A failed route dump is reported as missing, never as an empty modulation matrix.
+    peer.routes_error = "No query available for 'all_mods'"
+    partial = server.describe_patch()
+    assert partial["ok"] and not partial["complete"] and partial["incomplete"] == ["modulation"]
+    assert partial["modulation"] is None and "all_mods" in partial["modulation_error"]
+    peer.routes_error = ""
     peer.reachable = False
     unreachable = server.describe_patch()
     assert not unreachable["ok"] and "OSC" in unreachable["error"]
@@ -796,3 +806,26 @@ def test_effect_accepts_the_label_the_synth_reports(monkeypatch: pytest.MonkeyPa
     assert server.set_effect("a", 1, "Rotary Speaker")["ok"]
     assert server.set_effect("send", 2, "rotary")["ok"]
     assert calls == [("/param/fx/a/1/type", 4), ("/param/fx/send/2/type", 4)]
+
+
+def test_recipe_names_routes_an_older_synth_cannot_confirm(
+    synth: Synth, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Surge XT 1.3.0 accepts a route but cannot be asked for it. The result has to say so."""
+    answer = synth.query
+
+    def legacy(
+        address: str, timeout: float | None = None, *, args: tuple[str | float, ...] = ()
+    ) -> QueryResult:
+        if address.startswith("/mod/"):
+            return QueryResult(address, [OscReply("/error", ("No query available for 'mod'",))])
+        return answer(address, timeout, args=args)
+
+    monkeypatch.setattr(synth, "query", legacy)
+    route = {"source": "vlfo_1", "target": "/param/a/filter/1/cutoff", "depth": 0.2}
+    result = server.apply_recipe([{"address": "/param/macro/1", "value": 0.5}], [route])
+    assert result["ok"] and result["modulations"][0]["verified"] is False
+    assert "1 modulation route(s) were sent" in result["warning"]
+    assert synth.packets[-1] == ("/mod/a/vlfo_1", ("/param/a/filter/1/cutoff", 0.2))
+    confirmed = server.apply_recipe([{"address": "/param/macro/1", "value": 0.5}])
+    assert confirmed["ok"] and confirmed["warning"] is None

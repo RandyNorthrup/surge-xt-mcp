@@ -170,6 +170,48 @@ def test_design_modifiers_move_the_sound() -> None:
     assert not recipes.design_sound("dry pluck").modulations
 
 
+def test_voicing_words_and_glide_agree() -> None:
+    """A chord request must not keep a mono family's glide, and a glide request keeps its mode."""
+    chords = recipes.design_sound("chord lead")
+    assert _value(chords, "play_mode") == recipes.PLAY_POLY and _value(chords, "portamento") == 0
+    assert _value(recipes.design_sound("lead"), "portamento") > 0
+    sliding = recipes.design_sound("polyphonic lead with glide")
+    assert _value(sliding, "play_mode") == recipes.PLAY_POLY
+    assert _value(sliding, "portamento") == pytest.approx(recipes.glide_from_seconds(0.12))
+    assert "from the last" in next(
+        s.reason for s in sliding.steps if s.address.endswith("portamento")
+    )
+    assert (
+        _value(recipes.design_sound("mono glide bass"), "play_mode") == recipes.PLAY_MONO_FINGERED
+    )
+    assert _value(recipes.design_sound("mono pad"), "play_mode") == recipes.PLAY_MONO
+
+
+def test_width_and_sub_requests_reach_every_family() -> None:
+    # FM2 has no unison voices, so a wide bell gets its width from a chorus instead.
+    bell = recipes.design_sound("wide bell")
+    assert _value(bell, "fx/a/2/type") == recipes.FX_CHORUS
+    assert not any(s.address.startswith("/param/fx/") for s in recipes.design_sound("bell").steps)
+    # "sub" names the bass family only when no other family is mentioned.
+    pad = recipes.design_sound("pad with sub")
+    assert pad.title == "Pad" and _value(pad, "osc/1/param4") == pytest.approx(0.4)
+    assert not any(s.address.endswith("osc/1/param4") for s in recipes.design_sound("pad").steps)
+    assert recipes.design_sound("808 sub").title == "Bass"
+    assert recipes.design_sound("warm basses").title == "Bass"
+
+
+def test_times_below_the_shortest_stage_say_so() -> None:
+    floor = recipes.ENVELOPE_FLOOR_SECONDS
+    assert recipes.envelope_from_seconds(0.001) == recipes.envelope_from_seconds(floor) == 0.0
+    assert recipes.envelope_from_seconds(0.0) == 0.0  # no logarithm of zero
+    assert recipes.envelope_from_seconds(floor * 2) == pytest.approx(1 / 13)
+    attack = next(
+        s for s in recipes.design_sound("pluck").steps if s.address.endswith("aeg/attack")
+    )
+    assert attack.value == 0.0 and "as fast as Surge XT allows" in attack.reason
+    assert "0.001" not in attack.reason
+
+
 def test_note_names() -> None:
     assert recipes.note_name_to_midi("C4") == 60
     assert recipes.note_name_to_midi("A4") == 69

@@ -327,12 +327,23 @@ def read_metadata(patch: Path) -> dict[str, str]:
         if not 0 < declared <= present:
             raise ValueError("Incomplete patch file.")
         xml_prefix = stream.read(min(declared, _METADATA_XML_BYTES))
-    try:
-        for _, entry in ET.iterparse(io.BytesIO(xml_prefix), events=("start",)):
-            if entry.tag == "meta":
-                return {key: (entry.get(key) or "").strip() for key in METADATA_FIELDS}
-    except ET.ParseError as exc:
-        raise ValueError("Invalid patch metadata.") from exc
+    # Surge XT writes plain XML. A declaration here could only serve to expand entities.
+    if b"<!DOCTYPE" in xml_prefix or b"<!ENTITY" in xml_prefix:
+        raise ValueError("Unrecognized patch metadata.")
+    # Some older patches carry Latin-1 bytes such as "µ" in a document declared as UTF-8.
+    # Surge XT reads them, so a strict failure is retried with those bytes transcoded.
+    failure: ET.ParseError | None = None
+    for candidate in (xml_prefix, xml_prefix.decode("latin-1").encode("utf8")):
+        try:
+            for _, entry in ET.iterparse(io.BytesIO(candidate), events=("start",)):
+                if entry.tag == "meta":
+                    return {key: (entry.get(key) or "").strip() for key in METADATA_FIELDS}
+        except ET.ParseError as exc:
+            failure = exc
+            continue
+        break
+    if failure is not None:
+        raise ValueError("Invalid patch metadata.") from failure
     raise ValueError("No readable patch metadata.")
 
 

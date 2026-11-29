@@ -13,11 +13,7 @@ from surge_xt_mcp import __version__, recipes, server
 
 ROOT = Path(__file__).resolve().parent.parent
 README = (ROOT / "README.md").read_text(encoding="utf8")
-WHEEL = (
-    "https://github.com/RandyNorthrup/surge-xt-mcp/releases/download/"
-    f"v{__version__}/surge_xt_mcp-{__version__}-py3-none-any.whl"
-)
-LAUNCH = ["--from", WHEEL, "surge-xt-mcp"]
+LAUNCH = ["surge-xt-mcp"]  # uvx fetches the package of this name from PyPI
 
 
 def _section(heading: str) -> str:
@@ -41,12 +37,15 @@ async def test_readme_lists_exactly_the_registered_tools() -> None:
         assert f"`{name}`" in README, name
 
 
-def test_install_instructions_point_at_this_release() -> None:
-    assert README.count(WHEEL) >= 5
-    published = set(re.findall(r"releases/download/(v[^/]+)/(surge_xt_mcp-[^\s\"'`)\]]+)", README))
-    assert published == {(f"v{__version__}", f"surge_xt_mcp-{__version__}-py3-none-any.whl")}
-    assert f"## [{__version__}]" in (ROOT / "CHANGELOG.md").read_text(encoding="utf8")
+def test_install_instructions_use_the_published_package() -> None:
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf8"))["project"]
+    assert project["name"] == "surge-xt-mcp" and project["scripts"] == {
+        "surge-xt-mcp": "surge_xt_mcp.server:main"
+    }
+    # uvx runs the executable named like the package, so the README needs no version or URL.
+    assert README.count("uvx surge-xt-mcp") >= 6
+    assert "releases/download" not in README and "--from" not in README
+    assert f"## [{__version__}]" in (ROOT / "CHANGELOG.md").read_text(encoding="utf8")
     assert project["version"] == __version__ and project["license"] == "MIT"
     assert (ROOT / "LICENSE").read_text(encoding="utf8").startswith("MIT License\n")
 
@@ -73,7 +72,7 @@ def test_readme_config_blocks_are_valid_and_launch_the_release() -> None:
         elif language == "toml":
             tomllib.loads(body)
         if "uvx" in body:
-            assert WHEEL in body and "surge-xt-mcp" in body, body
+            assert "surge-xt-mcp" in body and "--from" not in body, body
             launches += 1
     assert launches >= 14
 
@@ -109,3 +108,20 @@ def test_workflow_figure_shows_a_real_recipe() -> None:
         assert shown in figure and shown in reasons, shown
     assert [m.source for m in recipe.modulations] == ["vlfo_1"]
     assert any(s.address == "/param/fx/a/4/type" and s.value == 11 for s in recipe.steps)
+
+
+def test_package_description_works_outside_the_repository() -> None:
+    """PyPI shows the description without the repository, so nothing in it may be relative."""
+    from importlib.metadata import metadata
+
+    packaged = metadata("surge-xt-mcp")
+    description = str(packaged.get("Description") or packaged.get_payload())
+    assert len(description) > 5000
+    assert not re.findall(r"\]\((?!https?://|#)[^)]+\)", description)
+    assert not re.findall(r'(?:href|src)="(?!https?://|#)[^"]+"', description)
+    tag = f"RandyNorthrup/surge-xt-mcp/v{__version__}/assets/banner.svg"
+    assert f'src="https://raw.githubusercontent.com/{tag}"' in description
+    assert f"surge-xt-mcp/blob/v{__version__}/docs/OSC.md" in description
+    assert 'href="#quick-start"' in description
+    # The README in the repository keeps relative paths, which GitHub resolves per branch.
+    assert 'src="assets/banner.svg"' in README and "](docs/OSC.md)" in README
