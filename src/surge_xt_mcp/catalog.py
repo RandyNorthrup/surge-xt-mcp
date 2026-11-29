@@ -39,22 +39,22 @@ OSC_TYPES: tuple[str, ...] = (
     "Alias",
 )
 
-# Surge XT 1.3.4 fx_type_names, indexed by the wire ID.
+# Labels Surge XT 1.3.4 reports over OSC, indexed by the wire ID.
 EFFECT_TYPES = (
     "Off",
     "Delay",
     "Reverb 1",
     "Phaser",
-    "Rotary Speaker",
+    "Rotary",
     "Distortion",
     "EQ",
-    "Frequency Shifter",
+    "Freq Shift",
     "Conditioner",
     "Chorus",
     "Vocoder",
     "Reverb 2",
     "Flanger",
-    "Ring Modulator",
+    "Ring Mod",
     "Airwindows",
     "Neuron",
     "Graphic EQ",
@@ -70,19 +70,101 @@ EFFECT_TYPES = (
     "Mid-Side Tool",
     "Spring Reverb",
     "Bonsai",
-    "Audio Input",
+    "Audio In",
 )
+
+# The effect menu spells four of them out in full.
+_EFFECT_ALIASES = {
+    "rotary speaker": 4,
+    "frequency shifter": 7,
+    "ring modulator": 13,
+    "audio input": 29,
+}
+
+
+def effect_id(name: str) -> int | None:
+    """Resolve an effect by its OSC label or its longer menu name."""
+    wanted = name.strip().casefold()
+    for index, label in enumerate(EFFECT_TYPES):
+        if label.casefold() == wanted:
+            return index
+    return _EFFECT_ALIASES.get(wanted)
+
+
+FILTER_TYPES: tuple[str, ...] = (
+    "Off",
+    "LP 12 dB",
+    "LP 24 dB",
+    "LP Legacy Ladder",
+    "HP 12 dB",
+    "HP 24 dB",
+    "BP 12 dB",
+    "N 12 dB",
+    "FX Comb +",
+    "FX Sample & Hold",
+    "LP Vintage Ladder",
+    "LP OB-Xd 12 dB",
+    "LP OB-Xd 24 dB",
+    "LP K35",
+    "HP K35",
+    "LP Diode Ladder",
+    "LP Cutoff Warp",
+    "HP Cutoff Warp",
+    "N Cutoff Warp",
+    "BP Cutoff Warp",
+    "HP OB-Xd 12 dB",
+    "N OB-Xd 12 dB",
+    "BP OB-Xd 12 dB",
+    "BP 24 dB",
+    "N 24 dB",
+    "FX Comb -",
+    "FX Allpass",
+    "FX Cutoff Warp AP",
+    "LP Res Warp",
+    "HP Res Warp",
+    "N Res Warp",
+    "BP Res Warp",
+    "FX Res Warp AP",
+    "MULTI Tri-pole",
+)
+
+FILTER_CONFIGS: tuple[str, ...] = (
+    "Serial 1",
+    "Serial 2",
+    "Serial 3",
+    "Dual 1",
+    "Dual 2",
+    "Stereo",
+    "Ring",
+    "Wide",
+)
+
+LFO_SHAPES: tuple[str, ...] = (
+    "Sine",
+    "Triangle",
+    "Square",
+    "Sawtooth",
+    "Noise",
+    "Sample & Hold",
+    "Envelope",
+    "Step Sequencer",
+    "MSEG",
+    "Formula",
+)
+
+FM_ROUTINGS: tuple[str, ...] = ("Off", "2 > 1", "3 > 2 > 1", "2 > 1 < 3")
+CHARACTERS: tuple[str, ...] = ("Warm", "Neutral", "Bright")
 
 PLAY_MODES: tuple[str, ...] = (
     "Poly",
     "Mono",
-    "Mono (Single Trigger)",
-    "Mono (Fingered Portamento)",
-    "Mono (Single Trigger & Fingered Portamento)",
-    "Latch (Monophonic)",
+    "Mono (single trigger)",
+    "Mono (fingered portamento)",
+    "Mono (single trigger & fingered portamento)",
+    "Latch (monophonic)",
 )
 
-SCENE_MODES: tuple[str, ...] = ("Single", "Key Split", "Dual", "Channel Split")
+SCENE_MODES: tuple[str, ...] = ("Single", "Key split", "Dual", "Channel split")
 
 
 @dataclass(frozen=True)
@@ -165,14 +247,16 @@ CATALOG: tuple[ParamSpec, ...] = (
         "osc_detune",
         "/param/{scene}/osc/{osc}/param6",
         "oscillator",
-        "Unison detune amount. Higher values sound wider and more chorused.",
+        "Unison detune, 0-100 cents, on Classic, Sine, Wavetable, S&H Noise, Window, Modern "
+        "and Alias oscillators. Raise osc_voices above 1 to hear it. Other algorithms reuse "
+        "this slot, so read get_parameter first.",
         "osc detune unison chorus wide",
     ),
     _p(
         "osc_voices",
         "/param/{scene}/osc/{osc}/param7",
         "oscillator",
-        "Unison voice count, raw 1-16.",
+        "Unison voice count, raw 1-16, on the oscillators listed under osc_detune.",
         "osc unison voices",
         kind="int",
         minimum=1,
@@ -193,6 +277,30 @@ CATALOG: tuple[ParamSpec, ...] = (
         "Retrigger oscillator phase on each note (0 off, 1 on).",
         "osc retrigger phase",
         kind="bool",
+    ),
+    _p(
+        "osc_drift",
+        "/param/{scene}/osc/drift",
+        "oscillator",
+        "Analog-style pitch drift shared by all oscillators in the scene.",
+        "osc drift analog detune",
+    ),
+    _p(
+        "fm_routing",
+        "/param/{scene}/osc/fm_routing",
+        "oscillator",
+        "Oscillator FM routing as raw index 0-3 (0 Off, 1 2 > 1, 2 3 > 2 > 1, 3 2 > 1 < 3).",
+        "osc fm routing",
+        kind="int",
+        maximum=3,
+        choices=FM_ROUTINGS,
+    ),
+    _p(
+        "fm_depth",
+        "/param/{scene}/osc/fm_depth",
+        "oscillator",
+        "Oscillator FM depth, -48 to +24 dB. Needs fm_routing above 0.",
+        "osc fm depth",
     ),
     # Mixer (per scene, per oscillator).
     _p(
@@ -218,15 +326,39 @@ CATALOG: tuple[ParamSpec, ...] = (
         "osc solo",
         kind="bool",
     ),
+    _p(
+        "noise_volume",
+        "/param/{scene}/mixer/noise/volume",
+        "mixer",
+        "Noise generator level. Unmute it with noise_mute.",
+        "noise level breath air",
+    ),
+    _p(
+        "noise_mute",
+        "/param/{scene}/mixer/noise/mute",
+        "mixer",
+        "Mute the noise generator (0 on, 1 muted). Init patches start muted.",
+        "noise mute",
+        kind="bool",
+    ),
+    _p(
+        "noise_color",
+        "/param/{scene}/mixer/noise/color",
+        "mixer",
+        "Noise color from dark to bright.",
+        "noise color tone",
+    ),
     # Filter (per scene; filter units 1-2).
     _p(
         "filter1_type",
         "/param/{scene}/filter/1/type",
         "filter",
-        "Filter 1 algorithm as raw index 0-33 (0 is Off).",
-        "filter type",
+        "Filter 1 algorithm as raw index 0-33 (0 Off, 1 LP 12 dB, 2 LP 24 dB, 4 HP 12 dB, "
+        "6 BP 12 dB). Cutoff and resonance do nothing while it is Off.",
+        "filter type lowpass highpass bandpass",
         kind="int",
         maximum=33,
+        choices=FILTER_TYPES,
     ),
     _p(
         "filter1_cutoff",
@@ -261,9 +393,10 @@ CATALOG: tuple[ParamSpec, ...] = (
         "/param/{scene}/filter/2/type",
         "filter",
         "Filter 2 algorithm as raw index 0-33 (0 is Off).",
-        "filter type",
+        "filter type lowpass highpass bandpass",
         kind="int",
         maximum=33,
+        choices=FILTER_TYPES,
     ),
     _p(
         "filter2_cutoff",
@@ -294,6 +427,7 @@ CATALOG: tuple[ParamSpec, ...] = (
         "filter routing",
         kind="int",
         maximum=7,
+        choices=FILTER_CONFIGS,
     ),
     _p(
         "filter_feedback",
@@ -301,6 +435,45 @@ CATALOG: tuple[ParamSpec, ...] = (
         "filter",
         "Filter feedback amount where the routing supports it.",
         "filter feedback drive",
+    ),
+    _p(
+        "filter1_subtype",
+        "/param/{scene}/filter/1/subtype",
+        "filter",
+        "Filter 1 variant, raw 0-15. Its meaning depends on the type; read the display string.",
+        "filter subtype drive slope",
+        kind="int",
+        maximum=15,
+    ),
+    _p(
+        "filter2_feg_amount",
+        "/param/{scene}/filter/2/feg_amount",
+        "filter",
+        "How much the filter envelope moves filter 2 cutoff.",
+        "env filter amount depth",
+    ),
+    _p(
+        "highpass",
+        "/param/{scene}/highpass",
+        "filter",
+        "Scene high-pass before the filters. Raise it to clear low-end rumble.",
+        "highpass lowcut rumble thin",
+    ),
+    _p(
+        "waveshaper_type",
+        "/param/{scene}/waveshaper/type",
+        "filter",
+        "Waveshaper model between the filters, raw 0-42 (0 is Off).",
+        "waveshaper distortion saturation",
+        kind="int",
+        maximum=42,
+    ),
+    _p(
+        "waveshaper_drive",
+        "/param/{scene}/waveshaper/drive",
+        "filter",
+        "Waveshaper drive, -24 to +24 dB.",
+        "waveshaper drive distortion saturation",
     ),
     # Envelopes (amplitude + filter EG, per scene).
     _p(
@@ -375,6 +548,7 @@ CATALOG: tuple[ParamSpec, ...] = (
         "lfo shape",
         kind="int",
         maximum=9,
+        choices=LFO_SHAPES,
     ),
     _p(
         "lfo1_amplitude",
@@ -410,6 +584,32 @@ CATALOG: tuple[ParamSpec, ...] = (
         maximum=24,
     ),
     _p(
+        "pitchbend_down",
+        "/param/{scene}/pitchbend_down",
+        "scene",
+        "Pitch bend down range in semitones, raw 0-24.",
+        "pitch bend",
+        kind="int",
+        maximum=24,
+    ),
+    _p(
+        "scene_pitch",
+        "/param/{scene}/pitch",
+        "scene",
+        "Scene pitch offset, -7 to +7 semitones.",
+        "pitch tune transpose",
+    ),
+    _p(
+        "scene_octave",
+        "/param/{scene}/octave",
+        "scene",
+        "Scene octave offset, raw -3 to 3.",
+        "pitch octave transpose",
+        kind="int",
+        minimum=-3,
+        maximum=3,
+    ),
+    _p(
         "portamento",
         "/param/{scene}/portamento",
         "scene",
@@ -420,8 +620,8 @@ CATALOG: tuple[ParamSpec, ...] = (
         "play_mode",
         "/param/{scene}/play_mode",
         "scene",
-        "Voice mode as raw index 0-5 (0 Poly, 1 Mono, 2 Mono Single Trigger, "
-        "3 Mono Fingered Portamento, 4 Mono ST+FP, 5 Latch).",
+        "Voice mode as raw index 0-5 (0 Poly, 1 Mono, 2 Mono single trigger, "
+        "3 Mono fingered portamento, 4 Mono single trigger and fingered portamento, 5 Latch).",
         "mono poly mode",
         kind="int",
         maximum=5,
@@ -432,7 +632,7 @@ CATALOG: tuple[ParamSpec, ...] = (
         "scene_mode",
         "/param/global/scene_mode",
         "global",
-        "Scene mode as raw index 0-3 (0 Single, 1 Key Split, 2 Dual layer, 3 Channel Split).",
+        "Scene mode as raw index 0-3 (0 Single, 1 Key split, 2 Dual layer, 3 Channel split).",
         "scene split layer",
         kind="int",
         maximum=3,
@@ -453,6 +653,35 @@ CATALOG: tuple[ParamSpec, ...] = (
         "global",
         "Master output volume.",
         "volume master level",
+    ),
+    _p(
+        "polyphony_limit",
+        "/param/global/polyphony_limit",
+        "global",
+        "Maximum simultaneous voices, raw 2-64.",
+        "polyphony voices limit",
+        kind="int",
+        minimum=2,
+        maximum=64,
+    ),
+    _p(
+        "character",
+        "/param/global/character",
+        "global",
+        "Classic-oscillator tone as raw index 0-2 (0 Warm, 1 Neutral, 2 Bright).",
+        "character tone warm bright",
+        kind="int",
+        maximum=2,
+        choices=CHARACTERS,
+    ),
+    _p(
+        "split_point",
+        "/param/global/split_point",
+        "global",
+        "Key split point as a MIDI note, raw 0-127. Used by the split scene modes.",
+        "split key",
+        kind="int",
+        maximum=127,
     ),
     # Macros (performance controls 1-8).
     _p("macro_1", "/param/macro/1", "macro", "Performance macro 1.", "macro"),
@@ -600,6 +829,12 @@ _SCENE_DEFORM = {
     "mixer/noise/color": {0: "Stereo", 1: "Mono"},
     "aeg/release": {0: "Normal", 1: "Freeze release at sustain"},
 }
+
+
+def algorithm_scope(address: str) -> str | None:
+    """Prefix of the numbered controls whose name, kind and range follow this type selector."""
+    match = re.fullmatch(r"(/param/(?:[ab]/osc/[1-3]|fx/(?:[ab]|send|global)/[1-4]))/type", address)
+    return match[1] + "/param" if match else None
 
 
 def deform_type_address(address: str) -> str | None:

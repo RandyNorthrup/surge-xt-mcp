@@ -5,6 +5,7 @@ Queries share a single reply port. Only the active query collects matching messa
 
 from __future__ import annotations
 
+import errno
 import math
 import re
 import socket
@@ -104,6 +105,8 @@ _BULK_LIMIT = 8192
 _RECEIVE_BUFFER_BYTES = 4 * 1024 * 1024
 _QUIET_SECONDS = 0.075
 _BULK_QUIET_SECONDS = 0.25
+_REBIND_SECONDS = 2.0
+_WINDOWS_ADDRESS_IN_USE = 10048
 
 
 def _matches(target: str, address: str) -> bool:
@@ -142,31 +145,57 @@ class SurgeOscClient:
         self._server: BlockingOSCUDPServer | None = None
         self._thread: threading.Thread | None = None
         self._listen_error: str | None = None
-        dispatcher = Dispatcher(strict_timing=False)
-        dispatcher.set_default_handler(self._on_message, needs_reply_address=True)
+        self._bind_lock = threading.Lock()
+        self._next_bind = 0.0
+        self._closed = False
+        self._dispatcher = Dispatcher(strict_timing=False)
+        self._dispatcher.set_default_handler(self._on_message, needs_reply_address=True)
+        self._bind()
+
+    def _bind(self) -> None:
+        config = self._config
+        listener: BlockingOSCUDPServer | None = None
         try:
-            self._server = BlockingOSCUDPServer(
-                (config.osc_listen_host, config.osc_recv_port), dispatcher
+            listener = BlockingOSCUDPServer(
+                (config.osc_listen_host, config.osc_recv_port), self._dispatcher
             )
-            self._server.socket.setsockopt(
-                socket.SOL_SOCKET, socket.SO_RCVBUF, _RECEIVE_BUFFER_BYTES
-            )
+            listener.socket.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, _RECEIVE_BUFFER_BYTES)
         except OSError as exc:
-            if self._server is not None:
-                self._server.server_close()
-                self._server = None
-            self._listen_error = (
-                f"Could not bind OSC reply port {config.osc_recv_port}: {exc}. "
-                "Free the port or configure SURGE_OSC_LISTEN_HOST and SURGE_OSC_RECV_PORT."
+            if listener is not None:
+                listener.server_close()
+            in_use = (
+                exc.errno == errno.EADDRINUSE
+                or getattr(exc, "winerror", None) == _WINDOWS_ADDRESS_IN_USE
             )
+            cause = (
+                "Another program holds it, often a second surge-xt-mcp started by another MCP "
+                "client. Close that client or share one server over Streamable HTTP "
+                "(MCP_TRANSPORT=http). "
+                if in_use
+                else ""
+            )
+            self._listen_error = (
+                f"Could not bind OSC reply port {config.osc_recv_port}: {exc}. {cause}"
+                "Free the port or configure SURGE_OSC_LISTEN_HOST and SURGE_OSC_RECV_PORT. "
+                "The bind is retried on later calls."
+            )
+            self._next_bind = time.monotonic() + _REBIND_SECONDS
             return
+        self._server = listener
+        self._listen_error = None
         self._thread = threading.Thread(
-            target=self._server.serve_forever,
+            target=listener.serve_forever,
             kwargs={"poll_interval": 0.05},
             name="surge-osc-recv",
             daemon=True,
         )
         self._thread.start()
+
+    def _recover_listener(self) -> None:
+        """Retry a failed bind so readback returns once the other process frees the port."""
+        with self._bind_lock:
+            if self._server is None and not self._closed and time.monotonic() >= self._next_bind:
+                self._bind()
 
     @property
     def listen_error(self) -> str | None:
@@ -290,6 +319,7 @@ class SurgeOscClient:
         ):
             return {"ok": False, "error": "Use an OSC prefix, limit 1-512, and wait_seconds 0-30."}
         deadline = time.monotonic() + wait
+        self._recover_listener()
         with self._condition:
             after = 0
             if cursor:
@@ -314,7 +344,7 @@ class SurgeOscClient:
                 if self.listen_error:
                     return {"ok": False, "error": self.listen_error}
                 if cancelled is not None and cancelled.is_set():
-                    return {"ok": False, "error": "Event wait cancelled."}
+                    return {"ok": False, "error": "Event wait canceled."}
                 rows = [
                     (n, r, source)
                     for n, r, source in self._events
@@ -359,7 +389,8 @@ class SurgeOscClient:
             return self._patch_revision, self._last_patch
 
     def close(self) -> None:
-        with self._query_lock:
+        with self._query_lock, self._bind_lock:
+            self._closed = True
             if self._server is not None:
                 self._server.shutdown()
                 self._server.server_close()
@@ -388,6 +419,7 @@ class SurgeOscClient:
             )
             return result
         try:
+            self._recover_listener()
             with self._condition:
                 if time.monotonic() >= deadline:
                     result.replies.append(

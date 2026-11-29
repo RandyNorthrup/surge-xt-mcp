@@ -37,6 +37,7 @@ class PatchInfo:
     source: str
     path: str  # full path including .fxp
     load_path: str  # path without .fxp, as Surge XT OSC expects
+    pack: str = ""  # top-level folder of a nested library, usually the third-party author
 
 
 def _linux_user_patches(home: Path) -> Path:
@@ -182,6 +183,8 @@ def iter_patches(root: PatchRoot) -> Iterator[PatchInfo]:
         directories.sort()
         parent = Path(folder)
         category = "(root)" if parent == root.path else parent.name
+        nested = parent.relative_to(root.path).parts
+        pack = nested[0] if len(nested) > 1 else ""
         for filename in sorted(files):
             fxp = parent / filename
             if fxp.suffix.lower() == ".fxp":
@@ -191,6 +194,7 @@ def iter_patches(root: PatchRoot) -> Iterator[PatchInfo]:
                     source=root.source,
                     path=str(fxp),
                     load_path=str(fxp.with_suffix("")),
+                    pack=pack,
                 )
 
 
@@ -201,7 +205,10 @@ def scan_patches(
     limit: int = 100,
     offset: int = 0,
 ) -> list[PatchInfo]:
-    """List patches with optional category/search/source filters."""
+    """List patches with optional category/search/source filters.
+
+    Search matches the patch name, its category and the pack (author) folder.
+    """
     wanted_category = category.strip().lower()
     needle = search.strip().lower()
     wanted_source = source.strip().lower()
@@ -212,7 +219,7 @@ def scan_patches(
         for info in iter_patches(root):
             if wanted_category and info.category.lower() != wanted_category:
                 continue
-            if needle and needle not in f"{info.name} {info.category}".lower():
+            if needle and needle not in f"{info.name} {info.category} {info.pack}".lower():
                 continue
             if offset > 0:
                 offset -= 1
@@ -301,43 +308,55 @@ def user_patch_argument(target: Path) -> str:
     return "/" + relative.with_suffix("").as_posix()
 
 
-def metadata_destination(snapshot: Path) -> tuple[Path, bool]:
-    """Read the patch name and category from a complete synth-produced FXP without loading audio."""
-    with snapshot.open("rb") as stream:
+METADATA_FIELDS = ("name", "category", "author", "comment", "license")
+_METADATA_XML_BYTES = 65536
+
+
+def read_metadata(patch: Path) -> dict[str, str]:
+    """Read the name, category, author, comment and license embedded in an FXP file."""
+    with patch.open("rb") as stream:
         stream.seek(60)  # VST FXP chunk header
         header = stream.read(32)  # Surge patch_header (tag, XML length, six wavetable sizes)
         if header[:4] != b"sub3" or len(header) != 32:
-            raise ValueError("Unrecognized patch metadata. Supply an explicit save name.")
-        xml_prefix = stream.read(min(int.from_bytes(header[4:8], "little"), 65536))
+            raise ValueError("Unrecognized patch metadata.")
+        xml_prefix = stream.read(min(int.from_bytes(header[4:8], "little"), _METADATA_XML_BYTES))
     try:
         for _, entry in ET.iterparse(io.BytesIO(xml_prefix), events=("start",)):
             if entry.tag == "meta":
-                name = entry.get("name", "").strip()
-                # Some VST3 hosts store the absolute imported FXP path as its display name.
-                # Never pass path-like metadata to the native unnamed overwrite operation.
-                leaf = PureWindowsPath(name)
-                category = PureWindowsPath(entry.get("category") or "Default")
-                if (
-                    not name
-                    or name in (".", "..")
-                    or category.anchor
-                    or ".." in category.parts
-                    or ".." in leaf.parts
-                ):
-                    raise ValueError("Patch metadata needs a safe, explicit save name.")
-                native_name_safe = leaf.name == name and not name.lower().endswith(".fxp")
-                if not native_name_safe:
-                    if leaf.suffix.lower() != ".fxp" or (
-                        leaf.name != name
-                        and not (leaf.is_absolute() or PurePosixPath(name).is_absolute())
-                    ):
-                        raise ValueError("Patch metadata needs a safe, explicit save name.")
-                    name = leaf.stem
-                relative = Path(*category.parts) / (name + ".fxp")
-                return patch_path(str(relative), True), native_name_safe
+                return {key: (entry.get(key) or "").strip() for key in METADATA_FIELDS}
     except ET.ParseError as exc:
-        raise ValueError("Invalid patch metadata. Supply an explicit save name.") from exc
-    raise ValueError("No readable patch metadata. Supply an explicit save name.")
+        raise ValueError("Invalid patch metadata.") from exc
+    raise ValueError("No readable patch metadata.")
+
+
+def metadata_destination(snapshot: Path) -> tuple[Path, bool]:
+    """Derive the user-library destination from a complete synth-produced FXP."""
+    try:
+        meta = read_metadata(snapshot)
+    except ValueError as exc:
+        raise ValueError(f"{exc} Supply an explicit save name.") from exc
+    name = meta["name"]
+    # Some VST3 hosts store the absolute imported FXP path as its display name.
+    # Never pass path-like metadata to the native unnamed overwrite operation.
+    leaf = PureWindowsPath(name)
+    category = PureWindowsPath(meta["category"] or "Default")
+    if (
+        not name
+        or name in (".", "..")
+        or category.anchor
+        or ".." in category.parts
+        or ".." in leaf.parts
+    ):
+        raise ValueError("Patch metadata needs a safe, explicit save name.")
+    native_name_safe = leaf.name == name and not name.lower().endswith(".fxp")
+    if not native_name_safe:
+        if leaf.suffix.lower() != ".fxp" or (
+            leaf.name != name and not (leaf.is_absolute() or PurePosixPath(name).is_absolute())
+        ):
+            raise ValueError("Patch metadata needs a safe, explicit save name.")
+        name = leaf.stem
+    relative = Path(*category.parts) / (name + ".fxp")
+    return patch_path(str(relative), True), native_name_safe
 
 
 def publish_patch(staged: Path, target: Path, overwrite: bool) -> None:

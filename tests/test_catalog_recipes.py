@@ -14,9 +14,24 @@ def test_resolve_friendly_and_raw() -> None:
 
 def test_search_filters() -> None:
     hits = catalog.search_catalog(query="cutoff")
-    assert hits and all("cutoff" in h.key or "cutoff" in h.description for h in hits)
+    assert hits
+    assert all("cutoff" in f"{h.key} {h.description} {' '.join(h.tags)}".lower() for h in hits)
     assert catalog.search_catalog(section="macro")
     assert len(catalog.search_catalog(section="macro")) == 8
+    assert catalog.get_spec("filter1_type").choices[2] == "LP 24 dB"  # type: ignore[union-attr]
+
+
+def test_effect_names_accept_osc_labels_and_menu_names() -> None:
+    assert catalog.effect_id("Rotary") == catalog.effect_id("rotary speaker") == 4
+    assert catalog.effect_id(" Reverb 2 ") == 11
+    assert catalog.effect_id("Shimmer") is None
+
+
+def test_algorithm_scope_covers_oscillators_and_effects_only() -> None:
+    assert catalog.algorithm_scope("/param/b/osc/3/type") == "/param/b/osc/3/param"
+    assert catalog.algorithm_scope("/param/fx/send/2/type") == "/param/fx/send/2/param"
+    assert catalog.algorithm_scope("/param/a/filter/1/type") is None
+    assert catalog.algorithm_scope("/param/a/osc/1/pitch") is None
 
 
 def test_verified_addresses_exist() -> None:
@@ -39,6 +54,9 @@ def test_verified_addresses_exist() -> None:
         assert "osc_" not in concrete and "amp_eg" not in concrete, concrete
 
 
+INT_STEPS = ("/type", "/octave", "/param7", "/play_mode")
+
+
 @pytest.mark.parametrize(
     ("text", "title"),
     [
@@ -46,26 +64,102 @@ def test_verified_addresses_exist() -> None:
         ("warm evolving pad", "Pad"),
         ("snappy pluck arp", "Pluck"),
         ("screaming solo lead", "Lead"),
+        ("lush strings", "Strings"),
+        ("brass stab", "Brass"),
+        ("glassy bell", "Bell"),
+        ("drawbar organ", "Organ"),
+        ("electric piano keys", "Keys"),
+        ("slow drone", "Drone"),
+        ("an unusual noise", "Custom"),
     ],
 )
 def test_design_families(text: str, title: str) -> None:
     recipe = recipes.design_sound(text)
     assert recipe.title == title
-    assert recipe.steps
-    # Float steps are 0-1; raw int steps (osc type, play mode) stay in range.
+    assert recipe.start_patch == "Init Saw"
+    addresses = [s.address for s in recipe.steps]
+    assert len(set(addresses)) == len(addresses)
+    assert all(a.startswith("/param/") for a in addresses)
     for step in recipe.steps:
-        if "/type" in step.address or step.address.endswith("/play_mode"):
-            assert step.value in (0.0, 1.0, 2.0)
-        else:
-            assert 0.0 <= step.value <= 1.0
-    assert all(s.address.startswith("/param/") for s in recipe.steps)
+        if step.address.endswith(INT_STEPS):
+            assert float(step.value).is_integer(), step
+        elif not (title == "Bell" and "/osc/1/param" in step.address):  # FM ratios are raw
+            assert 0.0 <= step.value <= 1.0, step
+    # A selector always precedes the numbered controls it defines.
+    for index, address in enumerate(addresses):
+        scope = catalog.algorithm_scope(address)
+        if scope:
+            assert not any(a.startswith(scope) for a in addresses[:index])
 
 
-def test_design_modifiers_change_cutoff() -> None:
-    dark = recipes.design_sound("dark bass")
-    values = [s.value for s in dark.steps if s.address.endswith("filter/1/cutoff")]
-    assert values
-    assert any(s.value == recipes.DARK_CUTOFF for s in dark.steps)
+@pytest.mark.parametrize(
+    ("text", "family"),
+    [
+        ("deep evolving drone", "Drone"),  # "deep" contains "ep"
+        ("subtle airy texture", "Drone"),  # "subtle" contains "sub"
+        ("sharp lead", "Lead"),  # "sharp" contains "arp"
+        ("unstable keys", "Keys"),  # "unstable" contains "stab"
+        ("monkey pad", "Pad"),  # "monkey" contains "key"
+    ],
+)
+def test_keywords_match_whole_words(text: str, family: str) -> None:
+    assert recipes.design_sound(text).title == family
+
+
+def _value(recipe: recipes.SoundRecipe, suffix: str) -> float:
+    return next(s.value for s in recipe.steps if s.address.endswith(suffix))
+
+
+def test_recipe_values_are_real_units() -> None:
+    assert recipes.cutoff_from_hz(440.0) == pytest.approx(60 / 130)
+    assert recipes.envelope_from_seconds(1.0) == pytest.approx(8 / 13)
+    assert recipes.glide_from_seconds(0.125) == pytest.approx(0.5)
+    assert recipes.lfo_rate_from_hz(1.0) == pytest.approx(7 / 16)
+    assert recipes.level_from_db(-18.0) == pytest.approx(0.5, abs=0.002)
+    assert recipes.cutoff_from_hz(1e9) == 1.0 and recipes.envelope_from_seconds(1e-9) == 0.0
+    pad = recipes.design_sound("pad")
+    assert _value(pad, "filter/1/cutoff") == pytest.approx(recipes.cutoff_from_hz(900.0))
+    assert _value(pad, "aeg/attack") == pytest.approx(recipes.envelope_from_seconds(0.7))
+    assert "900 Hz" in next(s.reason for s in pad.steps if s.address.endswith("filter/1/cutoff"))
+
+
+def test_recipe_makes_its_moves_audible() -> None:
+    """Detune needs unison voices, cutoff needs a filter and a layer needs to be unmuted."""
+    pad = recipes.design_sound("wide pad")
+    assert _value(pad, "osc/1/param7") >= 2 and _value(pad, "osc/1/param6") > 0
+    assert _value(pad, "filter/1/type") == recipes.FILTER_LP24
+    assert _value(pad, "mixer/osc2/mute") == 0 and _value(pad, "mixer/osc3/mute") == 1
+    assert _value(pad, "amp/width") == 1.0
+    single = recipes.design_sound("pluck")
+    assert _value(single, "osc/1/param7") == 1
+    assert not any(s.address.endswith("osc/1/param6") for s in single.steps)
+    assert _value(single, "mixer/osc2/mute") == 1
+
+
+def test_design_modifiers_move_the_sound() -> None:
+    dark, plain, bright = (
+        _value(recipes.design_sound(f"{word} pad"), "filter/1/cutoff")
+        for word in ("dark", "plain", "bright")
+    )
+    assert dark < plain < bright
+    assert _value(recipes.design_sound("pad"), "aeg/release") < _value(
+        recipes.design_sound("long pad"), "aeg/release"
+    )
+    glide = recipes.design_sound("lead with glide")
+    assert _value(glide, "play_mode") == recipes.PLAY_MONO_FINGERED
+    assert _value(glide, "portamento") == pytest.approx(recipes.glide_from_seconds(0.12))
+    scene_b = recipes.design_sound("evolving pad with reverb and delay", scene="b")
+    assert {s.address.split("/")[2] for s in scene_b.steps} == {"b", "fx"}
+    assert [s.address for s in scene_b.steps if "/fx/" in s.address] == [
+        "/param/fx/b/3/type",
+        "/param/fx/b/3/param11",
+        "/param/fx/b/4/type",
+        "/param/fx/b/4/param10",
+    ]
+    assert [(m.source, m.target) for m in scene_b.modulations] == [
+        ("vlfo_1", "/param/b/filter/1/cutoff")
+    ]
+    assert not recipes.design_sound("dry pluck").modulations
 
 
 def test_note_names() -> None:

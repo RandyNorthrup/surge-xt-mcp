@@ -24,8 +24,9 @@ from typing import ParamSpec
 
 from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
+from mcp.types import ToolAnnotations
 
-from surge_xt_mcp import catalog, patches, performance, recipes, render
+from surge_xt_mcp import __version__, catalog, patches, performance, recipes, render
 from surge_xt_mcp.config import ServerConfig
 from surge_xt_mcp.osc_client import (
     LEGACY_PATCH_ERROR,
@@ -37,16 +38,19 @@ from surge_xt_mcp.osc_client import (
 
 INSTRUCTIONS = """You control Surge XT, a free open-source hybrid synthesizer, over OSC.
 
-Workflow: call surge_status first. If Surge XT is unreachable, tell the user to open
-Surge XT (standalone or in their DAW), enable OSC In and OSC Out under Menu -> OSC
-Settings, and keep the default ports (in 53280, out 53281) unless configured otherwise.
-Use design_sound to turn plain-English requests ("dark reese bass", "wide evolving pad")
-into inspectable parameter recipes, apply them, then audition with play_note/play_chord.
-Float parameters use normalized values. Integers take raw values. get_parameter returns Surge XT's
-display string (Hz, seconds, percent) so you can reason in real units.
-Patch tools browse the installed factory, third-party and user libraries.
+Start with surge_status. If Surge XT is unreachable, tell the user to open Surge XT
+(standalone or in their DAW), enable OSC In and OSC Out under Menu -> OSC Settings, and
+keep the default ports (in 53280, out 53281) unless configured otherwise.
+To make a sound from words: design_sound, then load_patch with its start_patch (ask first,
+loading replaces unsaved edits), then apply_recipe with its steps and modulations, then
+play_chord. To understand a sound, describe_patch reads the whole patch in one call.
+Float parameters use normalized values. Integers take raw values. get_parameter returns
+Surge XT's display string (Hz, seconds, percent) so you can reason in real units.
+Patch tools browse the installed factory, third-party and user libraries offline.
 Offline WAV rendering (render_preview) works only when the optional surgepy bindings
 are installed; without them, audition live instead and say so plainly."""
+
+REPOSITORY_URL = "https://github.com/RandyNorthrup/surge-xt-mcp"
 
 _config = ServerConfig.from_env()
 _client: SurgeOscClient | None = None
@@ -75,32 +79,58 @@ def _http_security(config: ServerConfig) -> TransportSecuritySettings:
 mcp = FastMCP(
     "surge-xt",
     instructions=INSTRUCTIONS,
+    website_url=REPOSITORY_URL,
     host=_config.http_host,
     port=_config.http_port,
     transport_security=_http_security(_config),
 )
 
 
-def tool(fn: Callable[_P, dict[str, object]]) -> Callable[_P, dict[str, object]]:
-    """Keep blocking OSC and filesystem calls off the MCP event loop."""
+# Clients show the server's own release, not the MCP SDK's.
+mcp._mcp_server.version = __version__
 
-    @wraps(fn)
-    async def invoke(*args: _P.args, **kwargs: _P.kwargs) -> dict[str, object]:
-        cancelled = threading.Event()
-        token = _cancelled.set(cancelled)
-        try:
-            return await asyncio.to_thread(fn, *args, **kwargs)
-        except asyncio.CancelledError:
-            cancelled.set()
-            raise
-        except (OSError, ValueError) as exc:
-            return {"ok": False, "error": f"{exc}. Check the supplied path or surge_doctor."}
+_Tool = Callable[_P, dict[str, object]]
 
-        finally:
-            _cancelled.reset(token)
 
-    mcp.add_tool(invoke)
-    return fn
+def tool(
+    title: str, *, read_only: bool = False, destructive: bool = False, idempotent: bool = False
+) -> Callable[[_Tool[_P]], _Tool[_P]]:
+    """Register a tool with client hints and keep blocking calls off the MCP event loop.
+
+    read_only tools never change the synth or a file. destructive tools can discard unsaved
+    patch edits or replace a file. Every tool talks only to the local synth and filesystem.
+    """
+
+    def register(fn: _Tool[_P]) -> _Tool[_P]:
+        @wraps(fn)
+        async def invoke(*args: _P.args, **kwargs: _P.kwargs) -> dict[str, object]:
+            cancelled = threading.Event()
+            token = _cancelled.set(cancelled)
+            try:
+                return await asyncio.to_thread(fn, *args, **kwargs)
+            except asyncio.CancelledError:
+                cancelled.set()
+                raise
+            except (OSError, ValueError) as exc:
+                return {"ok": False, "error": f"{exc}. Check the supplied path or surge_doctor."}
+
+            finally:
+                _cancelled.reset(token)
+
+        mcp.add_tool(
+            invoke,
+            title=title,
+            annotations=ToolAnnotations(
+                title=title,
+                readOnlyHint=read_only,
+                destructiveHint=destructive,
+                idempotentHint=idempotent or read_only,
+                openWorldHint=False,
+            ),
+        )
+        return fn
+
+    return register
 
 
 def edit(fn: Callable[_P, dict[str, object]]) -> Callable[_P, dict[str, object]]:
@@ -111,7 +141,7 @@ def edit(fn: Callable[_P, dict[str, object]]) -> Callable[_P, dict[str, object]]
         with _edit_lock:
             cancelled = _cancelled.get()
             if cancelled is not None and cancelled.is_set():
-                return {"ok": False, "error": "Edit cancelled before dispatch."}
+                return {"ok": False, "error": "Edit canceled before dispatch."}
             return fn(*args, **kwargs)
 
     return invoke
@@ -134,7 +164,7 @@ def _osc_error_hint() -> str:
     )
 
 
-@tool
+@tool("Check the Surge XT connection", read_only=True)
 def surge_status() -> dict[str, object]:
     """Report server config, OSC reachability, current patch, and render availability."""
     synth = client()
@@ -167,10 +197,11 @@ def surge_status() -> dict[str, object]:
         "hint": hint,
         "render": render.render_status(),
         "transport": _config.transport,
+        "server_version": __version__,
     }
 
 
-@tool
+@tool("Follow synth changes", read_only=True)
 def poll_osc_changes(
     cursor: str = "",
     prefix: str = "",
@@ -184,7 +215,7 @@ def poll_osc_changes(
     return client().changes(cursor, prefix, limit, wait_seconds, _cancelled.get(), watch_address)
 
 
-@tool
+@tool("Diagnose the Surge XT setup", read_only=True)
 def surge_doctor() -> dict[str, object]:
     """Diagnose installation: patch roots found, patch counts, OSC settings, and fixes."""
     roots = []
@@ -208,18 +239,19 @@ def surge_doctor() -> dict[str, object]:
     }
 
 
-@tool
+@tool("List patch categories", read_only=True)
 def list_patch_categories(source: str = "") -> dict[str, object]:
     """List patch categories (Basses, Pads, Leads...) with counts. Works offline."""
     return {"categories": patches.list_categories(source=source)}
 
 
-@tool
+@tool("Browse patches", read_only=True)
 def list_patches(
     category: str = "", search: str = "", source: str = "", limit: int = 50, offset: int = 0
 ) -> dict[str, object]:
-    """Browse installed patches. Filters: category, substring search, source
-    (factory/thirdparty/user). Works offline; use load_patch to audition one."""
+    """Browse installed patches. Filters: category, source (factory/thirdparty/user) and a
+    substring search over name, category and pack (the third-party author folder).
+    Works offline; use load_patch to audition one and patch_info for its author and comment."""
     if not 1 <= limit <= 500 or offset < 0:
         return {"ok": False, "error": "Use limit 1-500 and a nonnegative offset."}
     found = patches.scan_patches(
@@ -229,10 +261,42 @@ def list_patches(
         "count": min(limit, len(found)),
         "next_offset": offset + limit if len(found) > limit else None,
         "patches": [
-            {"name": p.name, "category": p.category, "source": p.source, "path": p.path}
+            {
+                "name": p.name,
+                "category": p.category,
+                "source": p.source,
+                "pack": p.pack,
+                "path": p.path,
+            }
             for p in found[:limit]
         ],
     }
+
+
+@tool("Read patch file details", read_only=True)
+def patch_info(name: str = "", path: str = "") -> dict[str, object]:
+    """Read a patch file's author, comment, category and license. Works offline.
+    Pass a library name as load_patch accepts it, or an .fxp path."""
+    details: dict[str, object] = {}
+    if path.strip():
+        target = patches.fxp_path(Path(path.strip()).expanduser())
+    else:
+        found = patches.find_patch(name)
+        if found is None:
+            return {"ok": False, "error": f"No patch matching {name!r}. Try list_patches."}
+        target = Path(found.path)
+        details.update(source=found.source, folder=found.category, pack=found.pack)
+    if not target.is_file():
+        return {"ok": False, "error": f"Patch file does not exist: {target}"}
+    try:
+        meta = patches.read_metadata(target)
+    except ValueError as exc:
+        return {
+            "ok": False,
+            "path": str(target),
+            "error": f"{exc} Load the patch and use describe_patch instead.",
+        }
+    return {"ok": True, "path": str(target), **details, **meta}
 
 
 def _patch_readback(
@@ -289,7 +353,7 @@ def _patch_readback(
     }
 
 
-@tool
+@tool("Load a patch", destructive=True, idempotent=True)
 @edit
 def load_patch(
     name: str = "", path: str = "", user: bool = False, use_synth_user_folder: bool = False
@@ -381,7 +445,7 @@ def _saved(target: Path, via: str) -> dict[str, object]:
     }
 
 
-@tool
+@tool("Save the current patch", destructive=True)
 @edit
 def save_patch(
     name: str | None = None,
@@ -510,14 +574,14 @@ def _browse_patch(address: str, *, category: bool = False) -> dict[str, object]:
     return _change_patch(address, previous=previous, category=category)
 
 
-@tool
+@tool("Load a random patch", destructive=True)
 @edit
 def random_patch() -> dict[str, object]:
     """Load a random patch and check the current patch changed."""
     return _browse_patch("/patch/random")
 
 
-@tool
+@tool("Step to the next patch", destructive=True)
 @edit
 def next_patch(previous: bool = False, category: bool = False) -> dict[str, object]:
     """Step within the current category, or switch categories with category=True."""
@@ -525,7 +589,7 @@ def next_patch(previous: bool = False, category: bool = False) -> dict[str, obje
     return _browse_patch(f"/patch/{step}{'_category' if category else ''}", category=category)
 
 
-@tool
+@tool("List curated parameters", read_only=True)
 def list_parameters(section: str = "", search: str = "") -> dict[str, object]:
     """List curated sound-design parameters by section (oscillator, mixer,
     filter, envelope, lfo, amp, scene, global, macro) or search words. For the
@@ -573,7 +637,7 @@ def _options(result: QueryResult) -> dict[str, float]:
     }
 
 
-@tool
+@tool("Search live parameters", read_only=True)
 def discover_parameters(
     search: str = "",
     prefix: str = "",
@@ -609,7 +673,7 @@ def discover_parameters(
     }
 
 
-@tool
+@tool("Capture parameter values", read_only=True)
 @edit
 def capture_parameters(parameters: list[str], scene: str = "a", osc: int = 1) -> dict[str, object]:
     """Capture selected live values as reusable apply_recipe steps for A/B comparisons."""
@@ -626,7 +690,7 @@ def capture_parameters(parameters: list[str], scene: str = "a", osc: int = 1) ->
     return {"ok": True, "steps": steps}
 
 
-@tool
+@tool("List effect slots", read_only=True)
 def list_effects() -> dict[str, object]:
     """Inspect the live scene, send and global effect slot types."""
     result = client().query("/all_params")
@@ -646,7 +710,7 @@ def list_effects() -> dict[str, object]:
     }
 
 
-@tool
+@tool("Set or bypass an effect", idempotent=True)
 @edit
 def set_effect(
     chain: str, slot: int, effect_type: int | str | None = None, bypass: bool | None = None
@@ -660,13 +724,13 @@ def set_effect(
     base = f"/param/fx/{chain}/{slot}"
     changes = []
     if isinstance(effect_type, str):
-        names = {name.casefold(): idx for idx, name in enumerate(catalog.EFFECT_TYPES)}
-        if effect_type.strip().casefold() not in names:
+        resolved = catalog.effect_id(effect_type)
+        if resolved is None:
             return {
                 "ok": False,
                 "error": "Use an effect name from list_effects.types or a numeric ID.",
             }
-        effect_type = names[effect_type.strip().casefold()]
+        effect_type = resolved
     if effect_type is not None:
         change = set_parameter(base + "/type", effect_type)
         if not change["ok"]:
@@ -697,7 +761,7 @@ def _deform_choices(address: str) -> dict[int, str] | None:
     return catalog.deform_modes(address, algorithm)
 
 
-@tool
+@tool("Set a parameter option", idempotent=True)
 @edit
 def set_parameter_option(
     parameter: str, option: str, value: int, scene: str = "a", osc: int = 1
@@ -796,7 +860,7 @@ def _verify(
         time.sleep(0.05)
 
 
-@tool
+@tool("Read a parameter", read_only=True)
 def get_parameter(parameter: str, scene: str = "a", osc: int = 1) -> dict[str, object]:
     """Read a parameter's live value, wire kind, and Surge XT display string.
     Accepts a friendly key (filter1_cutoff, osc_pitch) or a raw /param/... address."""
@@ -873,7 +937,7 @@ def _wire_bounds(address: str) -> tuple[str, float, float] | str:
     return str(doc["kind"]), float(str(doc["min"])), float(str(doc["max"]))
 
 
-@tool
+@tool("Set a parameter", idempotent=True)
 @edit
 def set_parameter(
     parameter: str, value: float, scene: str = "a", osc: int = 1
@@ -916,26 +980,204 @@ def set_parameter(
     }
 
 
-@tool
+_ENVELOPE_STAGES = ("attack", "decay", "sustain", "release")
+_OSC_CONTROLS = 7
+_EFFECT_CONTROLS = 12
+_EFFECT_CHAINS = ("a", "b", "send", "global")
+_Rows = dict[str, dict[str, object]]
+
+
+def _named_controls(rows: _Rows, base: str, count: int) -> dict[str, object]:
+    """Numbered controls under their current names. The active algorithm decides the names."""
+    controls: dict[str, object] = {}
+    for number in range(1, count + 1):
+        row = rows.get(f"{base}/param{number}")
+        if row is not None and row.get("name") != "Disabled":
+            controls[str(row.get("name") or f"param{number}")] = row.get("display")
+    return controls
+
+
+def _describe_scene(rows: _Rows, scene: str) -> dict[str, object]:
+    def shown(suffix: str) -> object:
+        row = rows.get(f"/param/{scene}/{suffix}")
+        return None if row is None else row.get("display") or row.get("value")
+
+    def switched_on(suffix: str) -> bool | None:
+        row = rows.get(f"/param/{scene}/{suffix}")
+        return None if row is None else bool(row.get("value"))
+
+    return {
+        "play_mode": shown("play_mode"),
+        "octave": shown("octave"),
+        "pitch": shown("pitch"),
+        "portamento": shown("portamento"),
+        "highpass": shown("highpass"),
+        "oscillators": [
+            {
+                "osc": number,
+                "type": shown(f"osc/{number}/type"),
+                "octave": shown(f"osc/{number}/octave"),
+                "pitch": shown(f"osc/{number}/pitch"),
+                "level": shown(f"mixer/osc{number}/volume"),
+                "muted": switched_on(f"mixer/osc{number}/mute"),
+                "controls": _named_controls(rows, f"/param/{scene}/osc/{number}", _OSC_CONTROLS),
+            }
+            for number in (1, 2, 3)
+        ],
+        "noise": {
+            "level": shown("mixer/noise/volume"),
+            "muted": switched_on("mixer/noise/mute"),
+        },
+        "fm": {"routing": shown("osc/fm_routing"), "depth": shown("osc/fm_depth")},
+        "filters": [
+            {
+                "filter": unit,
+                "type": shown(f"filter/{unit}/type"),
+                "subtype": shown(f"filter/{unit}/subtype"),
+                "cutoff": shown(f"filter/{unit}/cutoff"),
+                "resonance": shown(f"filter/{unit}/resonance"),
+                "envelope_amount": shown(f"filter/{unit}/feg_amount"),
+                "keytrack": shown(f"filter/{unit}/keytrack"),
+            }
+            for unit in (1, 2)
+        ],
+        "filter_config": shown("filter/config"),
+        "filter_balance": shown("filter/balance"),
+        "filter_feedback": shown("filter/feedback"),
+        "waveshaper": {"type": shown("waveshaper/type"), "drive": shown("waveshaper/drive")},
+        "amp_envelope": {stage: shown(f"aeg/{stage}") for stage in _ENVELOPE_STAGES},
+        "filter_envelope": {stage: shown(f"feg/{stage}") for stage in _ENVELOPE_STAGES},
+        "amp": {
+            "volume": shown("amp/volume"),
+            "pan": shown("amp/pan"),
+            "width": shown("amp/width"),
+        },
+    }
+
+
+def _describe_effects(rows: _Rows) -> list[dict[str, object]]:
+    effects: list[dict[str, object]] = []
+    for chain in _EFFECT_CHAINS:
+        for slot in range(1, 5):
+            base = f"/param/fx/{chain}/{slot}"
+            kind = rows.get(f"{base}/type")
+            if kind is None or not kind.get("value"):
+                continue
+            bypass = client().query(f"{base}/deactivate", timeout=_VERIFY_QUERY_TIMEOUT_S)
+            state = bypass.first_float()
+            effects.append(
+                {
+                    "chain": chain,
+                    "slot": slot,
+                    "type": kind.get("display") or kind.get("value"),
+                    "bypassed": None if state is None else bool(state),
+                    "controls": _named_controls(rows, base, _EFFECT_CONTROLS),
+                }
+            )
+    return effects
+
+
+def _describe_lfos(rows: _Rows, routes: list[dict[str, object]]) -> list[dict[str, object]]:
+    """Shape and rate of each LFO that drives a route. Unused LFOs stay out of the summary."""
+    lfos: list[dict[str, object]] = []
+    seen: set[str] = set()
+    for route in routes:
+        parts = str(route["source"]).split("/")
+        if len(parts) < 2 or parts[1][:5] not in ("vlfo_", "slfo_") or "/".join(parts[:2]) in seen:
+            continue
+        seen.add("/".join(parts[:2]))
+        family, _, number = parts[1].partition("_")
+        base = f"/param/{parts[0]}/{family}/{number}"
+        lfos.append(
+            {
+                "source": "/".join(parts[:2]),
+                "shape": (rows.get(f"{base}/type") or {}).get("display"),
+                "rate": (rows.get(f"{base}/rate") or {}).get("display"),
+                "amplitude": (rows.get(f"{base}/amplitude") or {}).get("display"),
+            }
+        )
+    return lfos
+
+
+@tool("Describe the current patch", read_only=True)
+def describe_patch(both_scenes: bool = False) -> dict[str, object]:
+    """Summarize the sounding patch in one call: oscillators, mixer, filters, envelopes, active
+    effects, macros and modulation routes, in Surge XT's own display units. Scene B is included
+    when the scene mode uses it or both_scenes is true. Use get_parameter for one control and
+    discover_parameters for the complete parameter list."""
+    synth = client()
+    result = synth.query("/all_params")
+    rows: _Rows = {str(row["address"]): row for row in catalog.live_parameters(result)}
+    if not result.ok or not rows:
+        return {"ok": False, "error": result.error_text or _osc_error_hint()}
+
+    def shown(address: str) -> object:
+        row = rows.get(address)
+        return None if row is None else row.get("display") or row.get("value")
+
+    patch = synth.ping().first_string()
+    local = _config.osc_host in ("localhost", "127.0.0.1")
+    reported = patches.reported_patch(patch, local=local) if patch else None
+    mode = rows.get("/param/global/scene_mode", {}).get("value")
+    active = "b" if rows.get("/param/global/active_scene", {}).get("value") else "a"
+    scenes = ("a", "b") if both_scenes or mode else (active,)
+    listing = list_modulations()
+    routes = listing["routes"] if listing["ok"] and isinstance(listing["routes"], list) else []
+    return {
+        "ok": True,
+        "patch": patch,
+        "name": reported.stem if reported else None,
+        "category": reported.parent.name if reported else None,
+        "scene_mode": shown("/param/global/scene_mode"),
+        "active_scene": active,
+        "polyphony_limit": shown("/param/global/polyphony_limit"),
+        "character": shown("/param/global/character"),
+        "volume": shown("/param/global/volume"),
+        "fx_bypass": shown("/param/fx/chain_bypass"),
+        "scenes": {scene: _describe_scene(rows, scene) for scene in scenes},
+        "effects": _describe_effects(rows),
+        "macros": [
+            {"macro": number, "value": row.get("value"), "display": row.get("display")}
+            for number in range(1, 9)
+            if (row := rows.get(f"/param/macro/{number}")) is not None
+        ],
+        "modulation": routes,
+        "modulation_error": None if listing["ok"] else listing.get("error"),
+        "lfos": _describe_lfos(rows, routes),
+        "observed": len(rows),
+        "note": (
+            "Values are Surge XT display strings from one UDP dump. Oscillator and effect "
+            "controls are named by the active algorithm."
+        ),
+    }
+
+
+@tool("Design a sound from words", read_only=True)
 def design_sound(description: str, scene: str = "a") -> dict[str, object]:
     """Turn a plain-English sound description ("dark punchy bass", "wide evolving
-    pad") into an inspectable parameter recipe. Does not change the synth until
-    apply_recipe is called. Works offline."""
+    pad with reverb") into an inspectable recipe in real units. Load start_patch, then pass
+    steps and modulations to apply_recipe. Nothing changes until then. Works offline."""
     if scene.lower() not in ("a", "b") or not description.strip():
         return {"ok": False, "error": "Describe a sound and select scene a or b."}
     recipe = recipes.design_sound(description, scene=scene)
     return {
+        "ok": True,
         "title": recipe.title,
+        "start_patch": recipe.start_patch,
         "start_category": recipe.start_category,
         "audition": recipe.audition,
         "notes": recipe.notes,
         "steps": [
             {"address": s.address, "value": s.value, "reason": s.reason} for s in recipe.steps
         ],
+        "modulations": [
+            {"source": m.source, "target": m.target, "depth": m.depth, "reason": m.reason}
+            for m in recipe.modulations
+        ],
     }
 
 
-def _recipe_move(step: dict[str, object]) -> tuple[str, float, str] | str:
+def _recipe_step(step: dict[str, object]) -> tuple[str, float] | str:
     address = str(step.get("address", ""))
     if not address.startswith("/param/") or catalog.resolve_address(address) != address:
         return f"Step needs a concrete /param/... address: {address!r}."
@@ -943,10 +1185,25 @@ def _recipe_move(step: dict[str, object]) -> tuple[str, float, str] | str:
     if not isinstance(raw, (int, float, str)):
         return f"Missing numeric value for {address}."
     try:
-        value = float(raw)
+        return address, float(raw)
     except (ValueError, OverflowError):
         return f"Bad value for {address}."
-    return _prepare_move(address, value)
+
+
+def _recipe_route(route: dict[str, object]) -> tuple[str, str, float, str] | str:
+    source, target, depth = (
+        str(route.get("source", "")),
+        str(route.get("target", "")),
+        route.get("depth"),
+    )
+    if isinstance(depth, bool) or not isinstance(depth, (int, float)) or not -1.0 <= depth <= 1.0:
+        return f"Modulation {source!r} needs a depth from -1 to 1."
+    scene = target[7] if target.startswith(("/param/a/", "/param/b/")) else "a"
+    try:
+        _mod_addresses(source, target, scene, 1, 0)
+    except ValueError as exc:
+        return str(exc)
+    return source, target, float(depth), scene
 
 
 def _prepare_move(address: str, value: float) -> tuple[str, float, str] | str:
@@ -965,36 +1222,100 @@ def _prepare_move(address: str, value: float) -> tuple[str, float, str] | str:
     return address, wire, kind
 
 
-@tool
-@edit
-def apply_recipe(steps: list[dict[str, object]]) -> dict[str, object]:
-    """Apply recipe steps from design_sound: each item needs address and value
-    (floats 0.0-1.0, ints raw, bools 0/1). Validates every step, then sends
-    every move over OSC in order."""
-    validated: list[tuple[str, float, str]] = []
-    if not 1 <= len(steps) <= 64:
-        return {"ok": False, "error": "Supply 1-64 recipe steps."}
-    for step in steps:
-        move = _recipe_move(step)
-        if isinstance(move, str):
-            return {"ok": False, "error": move}
-        validated.append(move)
+_MAX_RECIPE_STEPS = 64
+_MAX_RECIPE_ROUTES = 16
+_Move = tuple[str, float, str]
+_Route = tuple[str, str, float, str]
+_RecipePlan = tuple[list[tuple[str, float]], dict[int, _Move], list[_Route]]
+
+
+def _plan_recipe(
+    steps: list[dict[str, object]], routes: list[dict[str, object]]
+) -> _RecipePlan | str:
+    """Check everything that can be checked before the first packet leaves."""
+    if not 1 <= len(steps) <= _MAX_RECIPE_STEPS or len(routes) > _MAX_RECIPE_ROUTES:
+        return "Supply 1-64 recipe steps and up to 16 modulations."
+    moves: list[tuple[str, float]] = []
+    settled: dict[int, _Move] = {}
+    scopes: list[str] = []
+    for index, step in enumerate(steps):
+        parsed = _recipe_step(step)
+        if isinstance(parsed, str):
+            return parsed
+        address, value = parsed
+        moves.append(parsed)
+        # A type chosen earlier in this recipe redefines its numbered controls.
+        if not address.startswith(tuple(scopes)):
+            move = _prepare_move(address, value)
+            if isinstance(move, str):
+                return move
+            settled[index] = move
+        if scope := catalog.algorithm_scope(address):
+            scopes.append(scope)
+    planned: list[_Route] = []
+    for route in routes:
+        plan = _recipe_route(route)
+        if isinstance(plan, str):
+            return plan
+        planned.append(plan)
+    return moves, settled, planned
+
+
+def _send_recipe(
+    moves: list[tuple[str, float]], settled: dict[int, _Move]
+) -> tuple[list[dict[str, object]], list[_Move], str | None]:
+    """Send in order. The error is set when the recipe stopped before its last step."""
     applied: list[dict[str, object]] = []
-    for address, wire, _kind in validated:
+    sent: list[_Move] = []
+    for index, (address, value) in enumerate(moves):
+        move = settled.get(index) or _prepare_move(address, value)
+        if isinstance(move, str):
+            return applied, sent, f"Stopped at step {index + 1}: {move} Earlier steps were applied."
+        _, wire, kind = move
         try:
             client().send(address, wire)
         except OSError as exc:
-            return {
-                "ok": False,
-                "applied": applied,
-                "verified": 0,
-                "error": f"Send failed at {address}: {exc}. Check current values before retrying.",
-            }
+            return (
+                applied,
+                sent,
+                f"Send failed at {address}: {exc}. Check current values before retrying.",
+            )
         applied.append({"address": address, "value": wire})
+        sent.append(move)
+        scope = catalog.algorithm_scope(address)
+        if scope and any(later.startswith(scope) for later, _ in moves[index + 1 :]):
+            confirmed, observed, _ = _verify(address, wire, kind)
+            if not confirmed:
+                return (
+                    applied,
+                    sent,
+                    f"Surge XT did not confirm {address} = {wire:g} (last seen {observed}). "
+                    "The steps that depend on it were not sent.",
+                )
+    return applied, sent, None
+
+
+@tool("Apply a sound recipe", idempotent=True)
+@edit
+def apply_recipe(
+    steps: list[dict[str, object]], modulations: list[dict[str, object]] | None = None
+) -> dict[str, object]:
+    """Apply recipe steps from design_sound: each item needs address and value
+    (floats 0.0-1.0, ints raw, bools 0/1). Every step and route is validated before anything
+    is sent, except numbered controls that follow an oscillator or effect type chosen earlier
+    in the same recipe: those are checked once Surge XT confirms the new type. Optional
+    modulations take source, target and depth as set_modulation does."""
+    plan = _plan_recipe(steps, modulations or [])
+    if isinstance(plan, str):
+        return {"ok": False, "error": plan}
+    moves, settled, planned = plan
+    applied, sent, stopped = _send_recipe(moves, settled)
+    if stopped:
+        return {"ok": False, "applied": applied, "verified": 0, "error": stopped}
     # Verify the final value of each distinct address (Surge applies async).
     time.sleep(0.25)
     final: dict[str, tuple[float, str]] = {}
-    for address, wire, kind in validated:
+    for address, wire, kind in sent:
         final[address] = (wire, kind)
     failures: list[dict[str, object]] = []
     verified_count = 0
@@ -1005,15 +1326,33 @@ def apply_recipe(steps: list[dict[str, object]]) -> dict[str, object]:
             verified_count += 1
         else:
             failures.append({"address": address, "expected": wire, "observed": observed})
+    routed: list[dict[str, object]] = []
+    for source, target, depth, scene in planned:
+        outcome = set_modulation(source, target, depth, scene=scene)
+        routed.append(
+            {
+                "source": source,
+                "target": target,
+                "depth": depth,
+                "ok": outcome["ok"],
+                "verified": outcome.get("verified", False),
+                "error": outcome.get("error"),
+            }
+        )
+    unrouted = [route for route in routed if not route["ok"]]
+    error = None
+    if failures:
+        error = "Some edits were unconfirmed. Inspect failures with get_parameter."
+    elif unrouted:
+        error = "Some modulation routes were not set. Inspect modulations in this result."
     return {
-        "ok": not failures,
+        "ok": not failures and not unrouted,
         "applied": applied,
         "verified": verified_count,
         "expected": len(final),
         "failures": failures,
-        "error": "Some edits were unconfirmed. Inspect failures with get_parameter."
-        if failures
-        else None,
+        "modulations": routed,
+        "error": error,
         "tip": "Audition with play_chord, then save_patch if it sounds right.",
     }
 
@@ -1022,7 +1361,7 @@ def _batch(moves: dict[str, float]) -> dict[str, object]:
     return apply_recipe([{"address": a, "value": v} for a, v in moves.items()])
 
 
-@tool
+@tool("Shape the filter", idempotent=True)
 def set_filter(
     cutoff: float = -1.0, resonance: float = -1.0, scene_filter: int = 1, scene: str = "a"
 ) -> dict[str, object]:
@@ -1042,7 +1381,7 @@ def set_filter(
     return _batch(moves)
 
 
-@tool
+@tool("Shape an envelope", idempotent=True)
 def set_envelope(
     section: str = "amp",
     attack: float = -1.0,
@@ -1166,7 +1505,7 @@ def _read_route(route: str, address: str) -> tuple[float | None, str | None]:
     return (observed if result.ok else None), result.error_text
 
 
-@tool
+@tool("Read a modulation route", read_only=True)
 def get_modulation(
     source: str, target: str, scene: str = "a", index: int = 0, osc: int = 1
 ) -> dict[str, object]:
@@ -1184,7 +1523,7 @@ def get_modulation(
     return {"ok": True, "source": suffix, "target": address, "depth": depth, "muted": bool(mute)}
 
 
-@tool
+@tool("Set a modulation route", idempotent=True)
 @edit
 def set_modulation(
     source: str,
@@ -1247,7 +1586,7 @@ def _confirm_route(route: str, address: str, depth: float) -> dict[str, object]:
             }
 
 
-@tool
+@tool("List modulation routes", read_only=True)
 def list_modulations() -> dict[str, object]:
     """Inspect active modulation routes, their targets, bipolar depths and mute switches."""
     result = client().query("/all_mods")
@@ -1286,7 +1625,7 @@ def _wavetable_address(scene: str, osc: int) -> str | None:
     return f"/wavetable/{scene.lower()}/osc/{osc}/id"
 
 
-@tool
+@tool("Read the wavetable", read_only=True)
 def get_wavetable(scene: str = "a", osc: int = 1) -> dict[str, object]:
     """Read the current wavetable name and ID. A negative ID means no library ID is available."""
     address = _wavetable_address(scene, osc)
@@ -1333,7 +1672,7 @@ def _change_wavetable(scene: str, osc: int, step: str, wanted: int | None) -> di
             }
 
 
-@tool
+@tool("Step the wavetable")
 @edit
 def cycle_wavetable(scene: str = "a", osc: int = 1, direction: str = "next") -> dict[str, object]:
     """Step to an adjacent wavetable and confirm the ID changed."""
@@ -1344,7 +1683,7 @@ def cycle_wavetable(scene: str = "a", osc: int = 1, direction: str = "next") -> 
     return _change_wavetable(scene, osc, step, None)
 
 
-@tool
+@tool("Select a wavetable", idempotent=True)
 @edit
 def set_wavetable(wavetable_id: int, scene: str = "a", osc: int = 1) -> dict[str, object]:
     """Select a wavetable by library ID and verify the selection."""
@@ -1353,7 +1692,7 @@ def set_wavetable(wavetable_id: int, scene: str = "a", osc: int = 1) -> dict[str
     return _change_wavetable(scene, osc, "id", wavetable_id)
 
 
-@tool
+@tool("Browse tuning files", read_only=True)
 def list_tunings(
     search: str = "", kind: str = "", limit: int = 50, offset: int = 0, directory: str = ""
 ) -> dict[str, object]:
@@ -1397,7 +1736,7 @@ def list_tunings(
     }
 
 
-@tool
+@tool("Read the tuning", read_only=True)
 def get_tuning() -> dict[str, object]:
     """Read active Scala scale and keyboard mapping labels."""
     scale = client().query("/tuning/scl")
@@ -1407,7 +1746,7 @@ def get_tuning() -> dict[str, object]:
     return {"ok": True, "scale": scale.first_string(), "mapping": mapping.first_string()}
 
 
-@tool
+@tool("Set the tuning folder", idempotent=True)
 @edit
 def set_tuning_folder(kind: str, path: str = "", reset: bool = False) -> dict[str, object]:
     """Select Surge's persistent default scl or kbm directory, or reset it to factory defaults."""
@@ -1436,7 +1775,7 @@ def set_tuning_folder(kind: str, path: str = "", reset: bool = False) -> dict[st
     }
 
 
-@tool
+@tool("Load a tuning file", idempotent=True)
 @edit
 def load_tuning(path: str, use_default_folder: bool = False) -> dict[str, object]:
     """Load a local .scl scale or .kbm keyboard mapping and read the active label."""
@@ -1507,7 +1846,7 @@ def _confirm_tuning(
     }
 
 
-@tool
+@tool("Restore standard tuning", idempotent=True)
 @edit
 def set_standard_tuning() -> dict[str, object]:
     """Load 12-tone equal temperament and concert A=440 Hz. Verify scale and mapping separately."""
@@ -1590,7 +1929,7 @@ def _audition(
             _playback = None
 
 
-@tool
+@tool("Hold a note")
 def start_note(
     note: str | int | None = None,
     frequency_hz: float | None = None,
@@ -1607,7 +1946,7 @@ def start_note(
         with _playback_lock:
             cancelled = _cancelled.get()
             if cancelled is not None and cancelled.is_set():
-                return {"ok": False, "error": "Note start cancelled."}
+                return {"ok": False, "error": "Note start canceled."}
             if _changing_patch:
                 raise ValueError("Wait for the patch change before starting a note.")
             voice = _voices.start(client().send, address, pitch, velocity, note_id)
@@ -1616,7 +1955,7 @@ def start_note(
     return {**_SENT, "note_id": voice.id, "address": address, "pitch": pitch, "velocity": velocity}
 
 
-@tool
+@tool("Shape a held note", idempotent=True)
 def set_note_expression(
     note_id: int, parameter: str, value: float, external: bool = False
 ) -> dict[str, object]:
@@ -1635,7 +1974,7 @@ def set_note_expression(
     return {**_SENT, "note_id": note_id, "parameter": parameter, "value": value}
 
 
-@tool
+@tool("Release a held note")
 def release_note(note_id: int, velocity: int = 0, external: bool = False) -> dict[str, object]:
     """Release one held note, preserving other voices. Release velocity is 0-127."""
     try:
@@ -1656,7 +1995,7 @@ def release_note(note_id: int, velocity: int = 0, external: bool = False) -> dic
     return {**_SENT, "note_id": note_id, "release_velocity": velocity}
 
 
-@tool
+@tool("List held notes", read_only=True)
 def held_notes() -> dict[str, object]:
     """List note-ons this server owns. The synth does not expose a sounding-voice query."""
     with _playback_lock:
@@ -1712,7 +2051,7 @@ def _perform(
     return {**_SENT, **run.status(), "ok": error is None}
 
 
-@tool
+@tool("Play a score")
 def play_performance(
     notes: performance.ScoreInput, bpm: float = 120.0, background: bool = False
 ) -> dict[str, object]:
@@ -1759,7 +2098,7 @@ def play_performance(
     return _perform(synth, events, run)
 
 
-@tool
+@tool("Check score progress", read_only=True)
 def performance_status(performance_id: str = "") -> dict[str, object]:
     """Inspect progress or the final result of the latest performance."""
     with _playback_lock:
@@ -1775,7 +2114,7 @@ def performance_status(performance_id: str = "") -> dict[str, object]:
         }
 
 
-@tool
+@tool("Stop a score", idempotent=True)
 def stop_performance(performance_id: str) -> dict[str, object]:
     """Stop the identified score and release its voices. Other held notes continue."""
     with _playback_lock:
@@ -1789,7 +2128,7 @@ def stop_performance(performance_id: str) -> dict[str, object]:
     return performance_status(performance_id)
 
 
-@tool
+@tool("Play a note")
 def play_note(note: str = "C3", velocity: int = 100, seconds: float = 1.0) -> dict[str, object]:
     """Play and release one note (C3, F#2, Bb4 or a MIDI number string)."""
     try:
@@ -1804,7 +2143,7 @@ def play_note(note: str = "C3", velocity: int = 100, seconds: float = 1.0) -> di
     }
 
 
-@tool
+@tool("Play a chord")
 def play_chord(notes: list[str], velocity: int = 90, seconds: float = 2.0) -> dict[str, object]:
     """Play and release up to 32 simultaneous notes."""
     if not 1 <= len(notes) <= _MAX_CHORD_NOTES:
@@ -1821,7 +2160,7 @@ def play_chord(notes: list[str], velocity: int = 90, seconds: float = 2.0) -> di
     }
 
 
-@tool
+@tool("Play a melody")
 def play_melody(
     notes: list[str], note_seconds: float = 0.4, velocity: int = 95
 ) -> dict[str, object]:
@@ -1839,7 +2178,7 @@ def play_melody(
     }
 
 
-@tool
+@tool("Play a frequency")
 def play_frequency(hz: float, seconds: float = 1.0, velocity: int = 90) -> dict[str, object]:
     """Audition Hz between MIDI notes. Use set_standard_tuning for absolute concert pitch."""
     try:
@@ -1849,7 +2188,7 @@ def play_frequency(hz: float, seconds: float = 1.0, velocity: int = 90) -> dict[
     return {**_audition([[pitch]], velocity, seconds, address), "hz": hz}
 
 
-@tool
+@tool("Stop all notes", idempotent=True)
 def stop_notes(immediate: bool = False) -> dict[str, object]:
     """Interrupt the current audition and release notes. immediate=True also cuts sound tails."""
     release_error = None
@@ -1887,7 +2226,7 @@ def _send_channel_message(address: str, *args: float) -> dict[str, object]:
     return dict(_SENT)
 
 
-@tool
+@tool("Send a MIDI controller", idempotent=True)
 def send_midi_cc(controller: int, value: int, channel: int = 1) -> dict[str, object]:
     """Send a MIDI controller, e.g. modulation wheel CC1 or sustain CC64. Channels are 1-16."""
     if not (1 <= channel <= 16 and 0 <= controller <= 127 and 0 <= value <= 127):
@@ -1895,7 +2234,7 @@ def send_midi_cc(controller: int, value: int, channel: int = 1) -> dict[str, obj
     return _send_channel_message("/cc", float(channel - 1), float(controller), float(value))
 
 
-@tool
+@tool("Bend pitch", idempotent=True)
 def pitch_bend(value: float = 0.0, channel: int = 1) -> dict[str, object]:
     """Bend a channel from -1 to 1. Zero returns the wheel to its center."""
     if not 1 <= channel <= 16 or not -1 <= value <= 1:
@@ -1903,7 +2242,7 @@ def pitch_bend(value: float = 0.0, channel: int = 1) -> dict[str, object]:
     return _send_channel_message("/pbend", float(channel - 1), float(value))
 
 
-@tool
+@tool("Send aftertouch", idempotent=True)
 def send_aftertouch(value: int, channel: int = 1, note: str = "") -> dict[str, object]:
     """Send channel pressure, or polyphonic aftertouch for one named note."""
     if not 1 <= channel <= 16 or not 0 <= value <= 127:
@@ -1917,7 +2256,7 @@ def send_aftertouch(value: int, channel: int = 1, note: str = "") -> dict[str, o
     return _send_channel_message("/chan_at", float(channel - 1), float(value))
 
 
-@tool
+@tool("Set a macro", idempotent=True)
 @edit
 def set_macro(number: int, value: float) -> dict[str, object]:
     """Move performance macro 1-8 to a normalized value 0.0-1.0. Macros are
@@ -1949,7 +2288,7 @@ def set_macro(number: int, value: float) -> dict[str, object]:
     }
 
 
-@tool
+@tool("Render a WAV preview", destructive=True)
 def render_preview(
     notes: list[str],
     seconds: float = 2.0,
@@ -1985,11 +2324,15 @@ def guide_resource() -> str:
         "# Surge XT MCP guide\n\n"
         "1. Install Surge XT 1.3.4 and open it (standalone or DAW plugin).\n"
         f"2. Set OSC In to {_config.osc_send_port} and OSC Out to {_config.osc_recv_port}.\n"
-        "3. Call surge_status, then design_sound -> apply_recipe -> play_chord.\n"
-        "4. Refine with set_filter / set_envelope / set_parameter, then save_patch.\n\n"
+        "3. Call surge_status, then design_sound -> load_patch(start_patch) -> apply_recipe "
+        "-> play_chord.\n"
+        "4. Refine with set_filter / set_envelope / set_parameter, then save_patch.\n"
+        "5. describe_patch summarizes any patch in one call. patch_info reads a file's author "
+        "and comment offline.\n\n"
         "Floats are normalized. Integers use raw values. Use get_parameter to see "
         "Surge XT's display values in real units. Offline tools (patch browsing, "
-        "recipes, catalog) work without Surge XT running."
+        "recipes, catalog) work without Surge XT running. One server owns the OSC reply "
+        "port; run the HTTP transport to share it between several MCP clients."
     )
 
 
@@ -2020,30 +2363,55 @@ def performance_resource() -> str:
     )
 
 
-@mcp.prompt()
+@mcp.prompt(title="Design a sound")
 def design_a_sound(description: str) -> str:
     """Guided sound-design session for a described sound."""
     return (
         f"Design this sound in Surge XT: {description}\n\n"
         "Steps: 1) surge_status to confirm the connection. "
         "2) design_sound with the description and review the recipe with me. "
-        "3) Load a starting patch from the suggested category if I approve. "
-        "4) apply_recipe, then play_chord to audition. "
+        "3) If I approve, load_patch the recipe's start_patch so the result is predictable. "
+        "4) apply_recipe with the steps and modulations, then play_chord to audition. "
         "5) Refine brightness with set_filter and shape with set_envelope. "
         "6) Offer to save_patch with a descriptive name. "
         "Explain each sonic choice in one short sentence as you go."
     )
 
 
-@mcp.prompt()
+@mcp.prompt(title="Explain the current patch")
 def explain_current_patch() -> str:
     """Explain what the currently loaded patch is doing."""
     return (
-        "Explain the current Surge XT patch. First call surge_status for the patch "
-        "name, then get_parameter on the oscillator types/levels, filter cutoff and "
-        "resonance, both envelopes, and any macros. Summarize the synthesis recipe "
-        "(oscillators -> filter -> envelopes -> character) in plain language, then "
-        "suggest three one-move variations (darker, wider, punchier) using set_parameter."
+        "Explain the current Surge XT patch. Call describe_patch once and read the "
+        "oscillators, filters, envelopes, effects and modulation routes. Summarize the "
+        "synthesis recipe (oscillators -> filter -> envelopes -> effects -> movement) in "
+        "plain language, then suggest three one-move variations (darker, wider, punchier) "
+        "using set_parameter or set_filter."
+    )
+
+
+@mcp.prompt(title="Find a patch")
+def find_a_patch(description: str) -> str:
+    """Search the installed library for patches that fit a description."""
+    return (
+        f"Find Surge XT patches for: {description}\n\n"
+        "Steps: 1) list_patch_categories to see what is installed. "
+        "2) list_patches with a fitting category and search words; page with next_offset. "
+        "3) Offer me up to five candidates with patch_info details (author, comment). "
+        "4) load_patch the one I pick and play_chord so I can hear it. "
+        "Loading replaces unsaved edits, so ask before the first load."
+    )
+
+
+@mcp.prompt(title="Sound check")
+def sound_check() -> str:
+    """Verify the Surge XT connection end to end and play a test chord."""
+    return (
+        "Run a Surge XT sound check. 1) surge_doctor: report the server version, patch "
+        "libraries found and the OSC ports. 2) If OSC is not connected, walk me through "
+        "Menu -> OSC Settings in Surge XT and the reply-port hint, then stop. "
+        "3) Otherwise report the current patch, play_chord C3 E3 G3 for two seconds and "
+        "ask whether I heard it. 4) Finish with stop_notes."
     )
 
 
@@ -2053,16 +2421,23 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         prog="surge-xt-mcp", description="Surge XT OSC control over MCP"
     )
+    parser.add_argument("--version", action="version", version=f"surge-xt-mcp {__version__}")
     parser.add_argument("--doctor", action="store_true", help="Print JSON diagnostics and exit")
     parser.add_argument("--transport", choices=("stdio", "http"), default=_config.transport)
-    parser.add_argument("--osc-send-port", type=int, default=_config.osc_send_port)
-    parser.add_argument("--osc-recv-port", type=int, default=_config.osc_recv_port)
+    parser.add_argument("--osc-host", default=_config.osc_host, help="Host running Surge XT")
+    parser.add_argument(
+        "--osc-send-port", type=int, default=_config.osc_send_port, help="Surge XT OSC In port"
+    )
+    parser.add_argument(
+        "--osc-recv-port", type=int, default=_config.osc_recv_port, help="Surge XT OSC Out port"
+    )
     args = parser.parse_args()
     if not all(1 <= port <= 65535 for port in (args.osc_send_port, args.osc_recv_port)):
         parser.error("OSC ports must be in 1-65535")
     _config = replace(
         _config,
         transport=args.transport,
+        osc_host=args.osc_host.strip() or _config.osc_host,
         osc_send_port=args.osc_send_port,
         osc_recv_port=args.osc_recv_port,
     )

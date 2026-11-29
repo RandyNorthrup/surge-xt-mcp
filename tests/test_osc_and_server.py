@@ -171,7 +171,69 @@ async def test_mcp_tool_registry() -> None:
         "set_modulation",
     }
     assert expected.issubset(names)
-    assert len(names) >= 18
+    assert len(names) == 51
+    by_name = {tool.name: tool for tool in tools}
+    for tool in tools:
+        assert tool.title and tool.annotations is not None, tool.name
+        assert tool.annotations.openWorldHint is False
+    assert by_name["describe_patch"].annotations.readOnlyHint is True
+    assert by_name["set_parameter"].annotations.readOnlyHint is False
+    assert by_name["set_parameter"].annotations.destructiveHint is False
+    assert by_name["load_patch"].annotations.destructiveHint is True
+    read_only = {name for name, tool in by_name.items() if tool.annotations.readOnlyHint}
+    assert not read_only & {"play_note", "save_patch", "apply_recipe", "stop_notes"}
+    assert {"surge_status", "list_patches", "patch_info", "design_sound"} <= read_only
+
+
+def test_server_reports_its_own_release(capsys: pytest.CaptureFixture[str]) -> None:
+    from surge_xt_mcp import __version__
+
+    options = server.mcp._mcp_server.create_initialization_options()
+    assert options.server_version == __version__
+    assert options.website_url == server.REPOSITORY_URL
+    with pytest.raises(SystemExit) as stopped:
+        _run_cli("--version")
+    assert stopped.value.code == 0
+    assert capsys.readouterr().out.strip() == f"surge-xt-mcp {__version__}"
+
+
+def _run_cli(*args: str) -> None:
+    import sys
+
+    previous = sys.argv
+    sys.argv = ["surge-xt-mcp", *args]
+    try:
+        server.main()
+    finally:
+        sys.argv = previous
+
+
+def test_reply_port_recovers_when_another_process_releases_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from surge_xt_mcp import osc_client
+
+    fake = FakeSurge()
+    fake.start()
+    holder = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    holder.bind(("127.0.0.1", fake.out_port))
+    monkeypatch.setattr(osc_client, "_REBIND_SECONDS", 0.0)
+    osc = SurgeOscClient(
+        ServerConfig(osc_send_port=fake.in_port, osc_recv_port=fake.out_port, osc_timeout=1.0)
+    )
+    try:
+        assert osc.listen_error is not None and "second surge-xt-mcp" in osc.listen_error
+        blocked = osc.ping()
+        assert not blocked.ok and blocked.error_text == osc.listen_error
+        holder.close()
+        assert osc.ping().first_string() == "Factory/Test Patch"
+        assert osc.listen_error is None
+    finally:
+        holder.close()
+        osc.close()
+        fake.stop()
+    assert osc.listen_error == "OSC client closed."
+    assert not osc.ping().ok
 
 
 @pytest.fixture
@@ -491,7 +553,7 @@ def test_unsolicited_changes_cursor_filter_and_wait(peer: FakeSurge) -> None:
     assert not server.poll_osc_changes(limit=0)["ok"]
     cancelled = threading.Event()
     cancelled.set()
-    assert osc.changes("", "/unused", 1, 30, cancelled)["error"] == "Event wait cancelled."
+    assert osc.changes("", "/unused", 1, 30, cancelled)["error"] == "Event wait canceled."
 
 
 def test_unsolicited_ring_reports_eviction_and_paginates(peer: FakeSurge) -> None:

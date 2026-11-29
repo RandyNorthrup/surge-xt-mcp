@@ -250,8 +250,44 @@ async def test_disposable_synth(tmp_path: Path) -> None:
         assert catalog["observed"] > 500
         effects = await checked("list_effects")
         assert len(effects["slots"]) == 16
-        recipe = await invoke("design_sound", description="dark punchy reese bass")
-        await checked("apply_recipe", steps=recipe["steps"])
+        # The designed sound must arrive in the units the recipe names, on the real engine.
+        recipe = await invoke("design_sound", description="wide evolving pad with reverb")
+        await checked("load_patch", name=recipe["start_patch"])
+        designed = await checked(
+            "apply_recipe", steps=recipe["steps"], modulations=recipe["modulations"]
+        )
+        assert designed["verified"] == designed["expected"] == len(recipe["steps"])
+        assert [route["verified"] for route in designed["modulations"]] == [True]
+        summary = await checked("describe_patch")
+        assert summary["name"] == "Init Saw" and list(summary["scenes"]) == ["a"]
+        scene = summary["scenes"]["a"]
+        assert scene["oscillators"][0]["controls"]["Unison Voices"] == "7 voices"
+        assert scene["oscillators"][0]["controls"]["Unison Detune"] == "24.00 cents"
+        assert [osc["muted"] for osc in scene["oscillators"]] == [False, False, True]
+        assert scene["filters"][0]["type"] == "LP 24 dB"
+        assert scene["filters"][0]["cutoff"] == "900.00 Hz"
+        assert scene["amp_envelope"]["attack"] == "700.0 ms"
+        assert scene["amp_envelope"]["release"] == "3.00 s"
+        assert [(fx["type"], fx["bypassed"]) for fx in summary["effects"]] == [("Reverb 2", False)]
+        assert summary["effects"][0]["controls"]["Mix"] == "30.00 %"
+        # The engine reports the route with its modulator index.
+        assert summary["modulation"][0]["source"].startswith("a/vlfo_1")
+        assert summary["lfos"][0]["source"] == "a/vlfo_1"
+        assert summary["lfos"][0]["rate"] == "0.100 Hz"
+        # A numbered control is checked against the algorithm chosen earlier in the same recipe.
+        fm_bell = (await invoke("design_sound", description="bell"))["steps"]
+        assert (await checked("apply_recipe", steps=fm_bell))["verified"] == len(fm_bell)
+        ratio = await checked("get_parameter", parameter="/param/a/osc/1/param2")
+        assert ratio["doc"]["name"] == "M1 Ratio" and ratio["display"] == "C : 5"
+        details = await checked("patch_info", name="Init Saw")
+        assert details["author"] == "Surge Synth Team" and details["category"] == "Templates"
+        packs = await invoke("list_patches", source="thirdparty", limit=1)
+        if packs["patches"]:
+            pack = packs["patches"][0]["pack"]
+            assert pack and (await invoke("list_patches", search=pack, limit=1))["count"] == 1
+        await checked("load_patch", name=recipe["start_patch"])
+        await checked("set_effect", chain="b", slot=2, effect_type="Rotary")
+        await checked("set_effect", chain="b", slot=2, effect_type="Off")
         capture = await checked("capture_parameters", parameters=["filter1_cutoff", "macro_1"])
         await checked("set_filter", cutoff=0.75, resonance=0.2)
         await checked("set_envelope", release=0.22)
@@ -642,3 +678,51 @@ async def test_instrument_control_surface() -> None:
             )["observed"] == value
         await checked("load_patch", name="Init Saw")
         print(f"OSC surface: {len(rows)} reads, {count} deform writes, 9 option families")
+
+
+RECIPE_REQUESTS = (
+    "dark punchy reese bass",
+    "808 sub",
+    "snappy pluck with delay",
+    "glassy bell",
+    "wide evolving cinematic pad with reverb",
+    "lush strings",
+    "brass stab",
+    "drawbar organ with chorus",
+    "electric piano keys",
+    "screaming distorted lead with glide",
+    "noisy drone",
+    "wobble bass",
+    "an unusual sound",
+)
+
+
+@pytest.mark.skipif(
+    os.environ.get("SURGE_TEST_DISPOSABLE") != "1" or os.environ.get("SURGE_TEST_SURFACE") != "1",
+    reason="Requires a disposable Surge XT. Loads the template and edits it for each request.",
+)
+async def test_every_recipe_family_is_confirmed_by_the_engine() -> None:
+    """Each family, modifier, effect and route must be accepted and read back by Surge XT."""
+    env = {k: os.environ[k] for k in ("SURGE_OSC_SEND_PORT", "SURGE_OSC_RECV_PORT")}
+    if "SURGE_DATA_DIR" in os.environ:
+        env["SURGE_DATA_DIR"] = os.environ["SURGE_DATA_DIR"]
+    async with session("stdio", env) as remote:
+        titles = set()
+        for request in RECIPE_REQUESTS:
+            recipe = await call(remote, "design_sound", description=request)
+            titles.add(recipe["title"])
+            assert (await call(remote, "load_patch", name=recipe["start_patch"]))["ok"]
+            result = await call(
+                remote, "apply_recipe", steps=recipe["steps"], modulations=recipe["modulations"]
+            )
+            assert result["ok"], (request, result)
+            assert result["verified"] == len(recipe["steps"]), (request, result["failures"])
+            assert all(route["verified"] for route in result["modulations"]), request
+            summary = await call(remote, "describe_patch")
+            first = summary["scenes"]["a"]["filters"][0]
+            assert first["type"] in ("LP 12 dB", "LP 24 dB"), (request, first)
+            cutoff = next(s["reason"] for s in recipe["steps"] if s["address"].endswith("/cutoff"))
+            hertz = float(first["cutoff"].split()[0])
+            assert f"Cutoff {hertz:.0f} Hz" in cutoff, (request, first["cutoff"], cutoff)
+        assert len(titles) == 11
+        assert (await call(remote, "load_patch", name="Init Saw"))["ok"]

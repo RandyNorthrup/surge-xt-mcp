@@ -607,3 +607,192 @@ def test_daw_absolute_patch_name_is_confined_to_user_library(
     target, native_safe = patches.metadata_destination(snapshot)
     assert target == tmp_path / "Drag & Drop" / "Glass.fxp"
     assert not native_safe
+
+
+class AlgorithmSynth:
+    """Oscillator 1 control 2 is a float on Classic and an integer ratio on FM2."""
+
+    def __init__(self) -> None:
+        self.values = {"/param/a/osc/1/type": 0.0, "/param/a/osc/1/param2": 0.5}
+        self.packets: list[tuple[str, tuple[float | str, ...]]] = []
+        self.accepts_type = True
+
+    def send(self, address: str, *args: float | str) -> None:
+        self.packets.append((address, args))
+        if address.endswith("/type") and not self.accepts_type:
+            return
+        self.values[address] = float(args[0])
+
+    def query(
+        self, address: str, timeout: float | None = None, *, args: tuple[str | float, ...] = ()
+    ) -> QueryResult:
+        fm2 = self.values["/param/a/osc/1/type"] == 6
+        doc = ("M1 Ratio", "int", "1", "32") if fm2 else ("Width 1", "float", "0", "1")
+        return QueryResult(
+            address,
+            [OscReply(address, (self.values[address], "shown")), OscReply("/doc" + address, doc)],
+        )
+
+
+@pytest.fixture
+def algorithm(monkeypatch: pytest.MonkeyPatch) -> AlgorithmSynth:
+    peer = AlgorithmSynth()
+    monkeypatch.setattr(server, "_client", peer)
+    monkeypatch.setattr(server, "_VERIFY_DEADLINE_S", 0.15)
+    return peer
+
+
+FM2_STEPS = [
+    {"address": "/param/a/osc/1/type", "value": 6},
+    {"address": "/param/a/osc/1/param2", "value": 5},
+]
+
+
+def test_recipe_checks_dependent_controls_after_the_new_algorithm(
+    algorithm: AlgorithmSynth,
+) -> None:
+    # On Classic the control is a normalized float, so 5 alone is rejected before any send.
+    alone = server.apply_recipe(FM2_STEPS[1:])
+    assert not alone["ok"] and "0.0-1.0" in alone["error"] and not algorithm.packets
+    result = server.apply_recipe(FM2_STEPS)
+    assert result["ok"] and result["verified"] == 2
+    assert algorithm.packets == [("/param/a/osc/1/type", (6.0,)), ("/param/a/osc/1/param2", (5.0,))]
+
+
+def test_recipe_stops_when_a_dependent_control_no_longer_fits(algorithm: AlgorithmSynth) -> None:
+    result = server.apply_recipe([FM2_STEPS[0], {"address": FM2_STEPS[1]["address"], "value": 0.5}])
+    assert not result["ok"] and result["error"].startswith("Stopped at step 2")
+    assert result["applied"] == [{"address": "/param/a/osc/1/type", "value": 6.0}]
+    assert [a for a, _ in algorithm.packets] == ["/param/a/osc/1/type"]
+
+
+def test_recipe_holds_dependents_until_the_synth_confirms_the_type(
+    algorithm: AlgorithmSynth,
+) -> None:
+    algorithm.accepts_type = False
+    result = server.apply_recipe(FM2_STEPS)
+    assert not result["ok"] and "did not confirm" in result["error"]
+    assert [a for a, _ in algorithm.packets] == ["/param/a/osc/1/type"]
+
+
+def test_recipe_routes_modulation_and_rejects_bad_routes_before_sending(
+    synth: Synth, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(server, "_VERIFY_DEADLINE_S", 0.15)
+    step = [{"address": "/param/macro/1", "value": 0.5}]
+    cutoff = "/param/a/filter/1/cutoff"
+    for bad in (
+        {"source": "wind", "target": cutoff, "depth": 0.2},
+        {"source": "vlfo_1", "target": cutoff, "depth": 2},
+        {"source": "vlfo_1", "target": "cutoff please", "depth": 0.2},
+    ):
+        assert not server.apply_recipe(step, [bad])["ok"]
+    assert not synth.packets
+    result = server.apply_recipe(step, [{"source": "vlfo_1", "target": cutoff, "depth": 0.35}])
+    assert result["ok"] and result["modulations"][0]["verified"]
+    assert synth.packets[-1] == ("/mod/a/vlfo_1", (cutoff, 0.35))
+    # The synth reports 0.35, so a different requested depth stays unconfirmed.
+    missed = server.apply_recipe(step, [{"source": "vlfo_1", "target": cutoff, "depth": 0.1}])
+    assert not missed["ok"] and "modulation" in missed["error"]
+    assert not server.apply_recipe(step, [{}] * 17)["ok"]
+
+
+def test_designed_recipe_reports_start_patch_and_routes() -> None:
+    recipe = server.design_sound("evolving pad")
+    assert recipe["start_patch"] == "Init Saw"
+    assert recipe["modulations"][0]["target"] == "/param/a/filter/1/cutoff"
+    assert any("Init Saw" in note for note in recipe["notes"])
+
+
+class DumpSynth:
+    """Replies with a small parameter dump, one route and one effect."""
+
+    def __init__(self) -> None:
+        self.scene_mode = 0.0
+        self.reachable = True
+
+    def ping(self) -> QueryResult:
+        return self.query("/patch")
+
+    def query(
+        self, address: str, timeout: float | None = None, *, args: tuple[str | float, ...] = ()
+    ) -> QueryResult:
+        if not self.reachable:
+            return QueryResult(address)
+        if address == "/patch":
+            return QueryResult(address, [OscReply(address, ("/factory/Keys/Glass",))])
+        if address == "/all_mods":
+            return QueryResult(
+                address, [OscReply("/mod/a/vlfo_2", ("/param/a/filter/1/cutoff", 0.25))]
+            )
+        if address.endswith("/deactivate"):
+            return QueryResult(address, [OscReply(address, (1.0,))])
+        rows = [
+            ("/param/global/scene_mode", self.scene_mode, "Single", "Scene Mode", "int"),
+            ("/param/global/active_scene", 0.0, "0", "Active Scene", "int"),
+            ("/param/a/osc/1/type", 0.0, "Classic", "Type", "int"),
+            ("/param/a/osc/1/param1", 0.5, "0.00 %", "Shape", "float"),
+            ("/param/a/osc/1/param2", 0.0, "-", "Disabled", "int"),
+            ("/param/a/mixer/osc1/mute", 0.0, "Off", "Osc 1 Mute", "bool"),
+            ("/param/a/mixer/osc2/mute", 1.0, "On", "Osc 2 Mute", "bool"),
+            ("/param/a/filter/1/cutoff", 0.46, "440.00 Hz", "Cutoff", "float"),
+            ("/param/a/aeg/attack", 0.0, "0.0 ms", "Attack", "float"),
+            ("/param/a/vlfo/2/rate", 0.4, "1.000 Hz", "Rate", "float"),
+            ("/param/a/vlfo/2/type", 1.0, "Triangle", "Type", "int"),
+            ("/param/b/osc/1/type", 1.0, "Sine", "Type", "int"),
+            ("/param/fx/a/1/type", 1.0, "Delay", "FX Type", "int"),
+            ("/param/fx/a/1/param11", 0.25, "25.00 %", "Mix", "float"),
+            ("/param/fx/a/2/type", 0.0, "Off", "FX Type", "int"),
+            ("/param/macro/1", 0.2, "20.000 %", "", ""),
+        ]
+        replies = []
+        for row, value, display, name, kind in rows:
+            replies.append(OscReply(row, (value, display)))
+            if kind:
+                replies.append(OscReply("/doc" + row, (name, kind, "0", "1")))
+        return QueryResult(address, replies)
+
+
+def test_describe_patch_summarizes_one_dump(monkeypatch: pytest.MonkeyPatch) -> None:
+    peer = DumpSynth()
+    monkeypatch.setattr(server, "_client", peer)
+    monkeypatch.setattr(server, "_config", replace(server._config, osc_host="studio.example"))
+    summary = server.describe_patch()
+    assert summary["ok"] and summary["name"] == "Glass" and summary["category"] == "Keys"
+    assert summary["scene_mode"] == "Single" and list(summary["scenes"]) == ["a"]
+    scene = summary["scenes"]["a"]
+    first, second = scene["oscillators"][0], scene["oscillators"][1]
+    assert first["type"] == "Classic" and first["muted"] is False
+    assert first["controls"] == {"Shape": "0.00 %"}  # the disabled slot is left out
+    assert second["muted"] is True and second["type"] is None
+    assert scene["filters"][0]["cutoff"] == "440.00 Hz"
+    assert summary["effects"] == [
+        {"chain": "a", "slot": 1, "type": "Delay", "bypassed": True, "controls": {"Mix": "25.00 %"}}
+    ]
+    assert summary["modulation"] == [
+        {"source": "a/vlfo_2", "target": "/param/a/filter/1/cutoff", "depth": 0.25}
+    ]
+    assert summary["lfos"] == [
+        {"source": "a/vlfo_2", "shape": "Triangle", "rate": "1.000 Hz", "amplitude": None}
+    ]
+    assert summary["macros"] == [{"macro": 1, "value": 0.2, "display": "20.000 %"}]
+    assert list(server.describe_patch(both_scenes=True)["scenes"]) == ["a", "b"]
+    peer.scene_mode = 2.0
+    assert server.describe_patch()["scenes"]["b"]["oscillators"][0]["type"] == "Sine"
+    peer.reachable = False
+    unreachable = server.describe_patch()
+    assert not unreachable["ok"] and "OSC" in unreachable["error"]
+
+
+def test_effect_accepts_the_label_the_synth_reports(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[str, float]] = []
+
+    def record(address: str, value: float) -> dict[str, object]:
+        calls.append((address, value))
+        return {"ok": True}
+
+    monkeypatch.setattr(server, "set_parameter", record)
+    assert not server.set_effect("a", 1, "Shimmer")["ok"] and not calls
+    assert server.set_effect("a", 1, "Rotary Speaker")["ok"]
+    assert server.set_effect("send", 2, "rotary")["ok"]
+    assert calls == [("/param/fx/a/1/type", 4), ("/param/fx/send/2/type", 4)]

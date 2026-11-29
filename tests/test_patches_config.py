@@ -97,3 +97,35 @@ def test_xdg_user_library_follows_synth_paths(tmp_path: Path, monkeypatch) -> No
     assert (
         patches._linux_user_patches(tmp_path) == tmp_path / "Studio docs" / "Surge XT" / "Patches"
     )
+
+
+def _fxp(meta: str) -> bytes:
+    xml = f'<?xml version="1.0"?><patch revision="22">{meta}<parameters /></patch>'.encode()
+    header = bytearray(60)
+    header[:4], header[8:12], header[16:20] = b"CcnK", b"FPCh", b"cjs3"
+    return bytes(header) + b"sub3" + len(xml).to_bytes(4, "little") + bytes(24) + xml
+
+
+def test_pack_search_and_offline_patch_details(tmp_path: Path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from surge_xt_mcp import server
+
+    leads = tmp_path / "Nova Labs" / "Leads"
+    leads.mkdir(parents=True)
+    (leads / "Comet.fxp").write_bytes(
+        _fxp('<meta name="Comet" category="Leads" comment="Mod wheel opens it." author="Ada" />')
+    )
+    (tmp_path / "Loose.fxp").write_bytes(b"not a patch")
+    monkeypatch.setenv("SURGE_PATCH_DIRS", str(tmp_path))
+    found = server.list_patches(search="nova", source="extra")["patches"]
+    assert [(p["name"], p["category"], p["pack"]) for p in found] == [
+        ("Comet", "Leads", "Nova Labs")
+    ]
+    assert server.list_patches(search="loose", source="extra")["patches"][0]["pack"] == ""
+    info = server.patch_info(name="comet")
+    assert info["ok"] and info["author"] == "Ada" and info["comment"] == "Mod wheel opens it."
+    assert info["pack"] == "Nova Labs" and info["license"] == ""
+    assert server.patch_info(path=str(leads / "Comet"))["name"] == "Comet"
+    unreadable = server.patch_info(path=str(tmp_path / "Loose.fxp"))
+    assert not unreadable["ok"] and "describe_patch" in unreadable["error"]
+    assert not server.patch_info(path=str(tmp_path / "Missing.fxp"))["ok"]
+    assert not server.patch_info(name="zzz-no-match")["ok"]

@@ -53,4 +53,4 @@ for _ in {1..60}; do
     grep -q 'Running CLI with message loop' "$work/synth.log" && break
     sleep 1
 done
-uv run --no-sync pytest tests/test_mcp_workflows.py -k 'disposable_synth or instrument_control_surface' --tb=short
+uv run --no-sync pytest tests/test_mcp_workflows.py -k 'disposable_synth or instrument_control_surface or recipe_family' --tb=short
